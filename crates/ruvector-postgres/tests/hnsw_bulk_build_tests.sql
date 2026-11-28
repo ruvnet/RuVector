@@ -14,7 +14,7 @@
 
 \set ON_ERROR_STOP on
 CREATE EXTENSION IF NOT EXISTS ruvector;
-DROP TABLE IF EXISTS hb_empty, hb_big, hb_after CASCADE;
+DROP TABLE IF EXISTS hb_empty, hb_big, hb_after, hb_par, hb_conc CASCADE;
 
 -- Deterministic test vector for row i (dims d).
 CREATE OR REPLACE FUNCTION hnsw_bulk_vec(i int, d int) RETURNS ruvector LANGUAGE sql IMMUTABLE AS $$
@@ -91,7 +91,21 @@ DO $$ BEGIN
   IF hnsw_bulk_self_recall('hb_big', 20) < 0.95 THEN RAISE EXCEPTION 'reindex after spill: self recall too low'; END IF;
 END $$;
 
-\echo '=== 5. table for the concurrent-insert check ==='
+\echo '=== 5. multi-threaded build (parallel_workers forces threads > 1 on a small table) ==='
+DROP TABLE IF EXISTS hb_par;
+CREATE TABLE hb_par (id int PRIMARY KEY, v ruvector(32)) WITH (parallel_workers = 2);
+INSERT INTO hb_par SELECT i, hnsw_bulk_vec(i, 32) FROM generate_series(1, 6000) i;
+SET maintenance_work_mem = '256MB';
+SET max_parallel_maintenance_workers = 2;
+CREATE INDEX hb_par_idx ON hb_par USING hnsw (v ruvector_l2_ops);
+RESET maintenance_work_mem;
+RESET max_parallel_maintenance_workers;
+DO $$ BEGIN
+  IF NOT hnsw_bulk_pages_ok('hb_par_idx', 'hb_par') THEN RAISE EXCEPTION 'parallel build: page count mismatch'; END IF;
+  IF hnsw_bulk_self_recall('hb_par', 10) < 0.95 THEN RAISE EXCEPTION 'parallel build: self recall too low'; END IF;
+END $$;
+
+\echo '=== 6. table for the concurrent-insert check ==='
 DROP TABLE IF EXISTS hb_conc;
 CREATE TABLE hb_conc (id int PRIMARY KEY, v ruvector(32));
 INSERT INTO hb_conc SELECT i, hnsw_bulk_vec(i, 32) FROM generate_series(1, 2000) i;

@@ -199,6 +199,17 @@ impl BuiltGraph {
     pub fn vector(&self, id: usize) -> &[f32] {
         &self.vectors[id * self.dims..(id + 1) * self.dims]
     }
+
+    /// Nodes whose layer-0 list is shorter than `min_links`. Every node
+    /// inserted once the graph holds `ef_construction` nodes gets at least
+    /// `m0` links, so a non-zero count past that point means lost links.
+    pub fn short_layer0_nodes(&self, skip_first: usize, min_links: usize) -> usize {
+        self.links
+            .iter()
+            .skip(skip_first)
+            .filter(|layers| layers[0].len() < min_links)
+            .count()
+    }
 }
 
 struct Shared<'a> {
@@ -295,15 +306,35 @@ impl Shared<'_> {
             }
         }
 
-        for layer in (0..=level.min(top_level)).rev() {
+        // Search every layer before publishing anything. Back-links make this
+        // node reachable to other threads; if that happened layer by layer, a
+        // thread could reach it at layer 1 while its layer-0 list was still
+        // empty, link only to it, and then lose that link when the list was
+        // written.
+        let insert_top = level.min(top_level);
+        let mut selected_by_layer = vec![Vec::new(); insert_top + 1];
+        for layer in (0..=insert_top).rev() {
             let found = self.search_layer(query, current, layer, visited);
             let selected: Vec<Link> = found
                 .into_iter()
                 .take(self.params.max_select(layer))
                 .collect();
-            self.links[id as usize].lock()[layer] = selected.clone();
+            if let Some(&(best, _)) = selected.first() {
+                current = best;
+            }
+            selected_by_layer[layer] = selected;
+        }
+
+        {
+            let mut own = self.links[id as usize].lock();
+            for (layer, selected) in selected_by_layer.iter().enumerate() {
+                own[layer] = selected.clone();
+            }
+        }
+
+        for (layer, selected) in selected_by_layer.iter().enumerate() {
             let cap = self.params.max_links(layer);
-            for &(n, d) in &selected {
+            for &(n, d) in selected {
                 let mut guard = self.links[n as usize].lock();
                 if let Some(list) = guard.get_mut(layer) {
                     list.push((id, d));
@@ -312,9 +343,6 @@ impl Shared<'_> {
                         list.truncate(cap);
                     }
                 }
-            }
-            if let Some(&(best, _)) = selected.first() {
-                current = best;
             }
         }
 

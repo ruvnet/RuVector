@@ -102,6 +102,19 @@ fn recall(g: &BuiltGraph, vectors: &[Vec<f32>], queries: &[Vec<f32>], k: usize) 
 
 fn check_invariants(g: &BuiltGraph) {
     let p = params();
+    // No node inserted after the first ef_construction may end up under-linked
+    // (that is how a lost-link race shows up), and every node must be reachable.
+    assert_eq!(g.short_layer0_nodes(p.ef_construction, p.m0), 0);
+    let mut in_degree = vec![0usize; g.len()];
+    for layers in &g.links {
+        for &(n, _) in &layers[0] {
+            in_degree[n as usize] += 1;
+        }
+    }
+    assert!(
+        in_degree.iter().all(|&d| d > 0),
+        "node with no layer-0 in-links"
+    );
     for (id, layers) in g.links.iter().enumerate() {
         assert_eq!(layers.len(), g.levels[id] as usize + 1);
         for (layer, list) in layers.iter().enumerate() {
@@ -174,7 +187,7 @@ fn parallel_build_matches_serial_recall() {
     check_invariants(&g);
     let parallel = recall(&g, &vectors, &queries, 10);
     assert!(
-        parallel >= serial - 0.01,
+        parallel >= serial - 0.005,
         "serial {serial} parallel {parallel}"
     );
 }
@@ -211,4 +224,16 @@ fn memory_estimate_grows_with_level_and_dims() {
 fn wrong_dimension_is_rejected() {
     let mut b = GraphBuilder::new(3, params());
     b.push(&[1.0, 2.0], 0);
+}
+
+#[test]
+fn many_threads_lose_no_links() {
+    // Small dims keep inserts fast so threads overlap as much as possible.
+    let vectors = data(8000, 8, 11);
+    for seed in 0..3 {
+        let g = builder(&vectors, 12 + seed)
+            .build(16, || {}, || false)
+            .unwrap();
+        check_invariants(&g);
+    }
 }

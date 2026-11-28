@@ -143,10 +143,13 @@ unsafe fn flush(index: Relation, state: &mut BulkState, meta: &mut HnswMetaPage)
     let built = started.elapsed();
     write_graph(index, &graph, &state.tids, meta);
     pgrx::log!(
-        "HNSW v2: built {} nodes in memory in {:?}, wrote pages in {:?}",
+        "HNSW v2: built {} nodes in memory in {:?} on {} threads, wrote pages in {:?}, \
+         {} nodes with fewer than m0 layer-0 links",
         graph.len(),
         built,
-        started.elapsed() - built
+        state.threads,
+        started.elapsed() - built,
+        graph.short_layer0_nodes(meta.ef_construction as usize, meta.m0 as usize)
     );
     state.tids = Vec::new();
 }
