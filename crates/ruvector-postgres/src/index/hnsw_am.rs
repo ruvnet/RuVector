@@ -37,6 +37,9 @@ use crate::distance::{distance, DistanceMetric};
 use crate::types::RuVector;
 use pgrx::FromDatum;
 
+#[path = "hnsw_bulk.rs"]
+mod bulk;
+
 // ============================================================================
 // Constants
 // ============================================================================
@@ -552,12 +555,17 @@ unsafe fn read_vector(
         return None;
     }
 
-    let vector_ptr = data_ptr.add(size_of::<HnswNodePageHeader>()) as *const f32;
-
-    let mut vector = Vec::with_capacity(dimensions);
-    for i in 0..dimensions {
-        vector.push(ptr::read(vector_ptr.add(i)));
-    }
+    // The vector starts at an offset that is not 4-byte aligned, so copy bytes
+    // rather than reading f32s one at a time (that per-element loop was the
+    // largest single cost of index builds and scans).
+    let vector_ptr = data_ptr.add(size_of::<HnswNodePageHeader>());
+    let mut vector: Vec<f32> = Vec::with_capacity(dimensions);
+    ptr::copy_nonoverlapping(
+        vector_ptr,
+        vector.as_mut_ptr() as *mut u8,
+        dimensions * size_of::<f32>(),
+    );
+    vector.set_len(dimensions);
 
     pg_sys::UnlockReleaseBuffer(buffer);
     Some(vector)
@@ -932,9 +940,11 @@ struct HnswBuildState {
     index: Relation,
     meta: *mut HnswMetaPage,
     tuple_count: u64,
+    bulk: bulk::BulkState,
 }
 
 /// Build callback called for each heap tuple
+#[pg_guard]
 unsafe extern "C" fn hnsw_build_callback(
     index: Relation,
     ctid: ItemPointer,
@@ -978,15 +988,10 @@ unsafe extern "C" fn hnsw_build_callback(
         return;
     }
 
-    // Update dimensions on first tuple
+    // Collect into the in-memory graph (or insert on disk once it has spilled)
     let meta = &mut *build_state.meta;
-    if meta.node_count == 0 {
-        meta.dimensions = vector.len() as u32;
-    }
-
-    // Insert into graph
     let tid = *ctid;
-    hnsw_insert_vector(index, &vector, tid, meta);
+    bulk::add_tuple(index, &mut build_state.bulk, &vector, tid, meta);
     build_state.tuple_count += 1;
 }
 
@@ -1005,6 +1010,7 @@ unsafe fn build_index_from_heap(
         index,
         meta: meta as *mut HnswMetaPage,
         tuple_count: 0,
+        bulk: bulk::BulkState::new(heap, index, index_info),
     };
 
     // Scan heap using PostgreSQL's table scan API
@@ -1019,6 +1025,9 @@ unsafe fn build_index_from_heap(
         &mut build_state as *mut HnswBuildState as *mut ::std::os::raw::c_void,
         std::ptr::null_mut(), // snapshot (NULL = MVCC snapshot)
     );
+
+    // Build and write the in-memory graph (no-op if it already spilled to disk)
+    bulk::finish(index, &mut build_state.bulk, meta);
 
     pgrx::log!(
         "HNSW v2: Built index with {} vectors, dims={}",

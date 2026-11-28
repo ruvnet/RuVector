@@ -97,6 +97,9 @@ crossbeam = "0.8"
 # Parallel processing
 rayon = "1.10"
 
+# Signal masking for HNSW build threads
+libc = "0.2"
+
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
