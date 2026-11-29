@@ -47,10 +47,7 @@ use ruvllm_esp32::{
 
 /// Embedding dim shared across federation messages (ADR-165 §2.3).
 const EMBED_DIM: usize = 64;
-/// HNSW capacity per indexer chip. 256 inflates `TinyAgent` past the main-task
-/// stack on real hardware — 32 keeps the on-stack size manageable for the demo
-/// while still exercising the full kNN path. CI / production should `Box` the
-/// fields and bump capacity (ADR-165 §7 follow-up).
+/// HNSW capacity per indexer chip, kept small for the demo's memory budget.
 const HNSW_CAPACITY: usize = 32;
 
 // ============================================================================
@@ -157,10 +154,12 @@ struct TinyAgent {
     variant: Esp32Variant,
     chip_id: ChipId,
 
-    // Primitives — only allocated for the active role.
-    hnsw: Option<MicroHNSW<EMBED_DIM, HNSW_CAPACITY>>,
-    rag: Option<MicroRAG>,
-    memory: Option<SemanticMemory>,
+    // These large primitives have inline buffers. Keeping them in the options
+    // by value reserves stack space even for inactive roles, overflowing the
+    // ESP-IDF main task before the startup banner can print.
+    hnsw: Option<Box<MicroHNSW<EMBED_DIM, HNSW_CAPACITY>>>,
+    rag: Option<Box<MicroRAG>>,
+    memory: Option<Box<SemanticMemory>>,
     anomaly: Option<AnomalyDetector>,
     lora: Option<MicroLoRA>,
 
@@ -189,24 +188,24 @@ impl TinyAgent {
 
         match self.role {
             Role::HnswIndexer => {
-                self.hnsw = Some(MicroHNSW::new(HNSWConfig {
+                self.hnsw = Some(Box::new(MicroHNSW::new(HNSWConfig {
                     m: if self.variant.has_simd() { 8 } else { 4 },
                     m_max0: if self.variant.has_simd() { 16 } else { 8 },
                     ef_construction: 32,
                     ef_search: 16,
                     metric: DistanceMetric::Euclidean,
                     binary_mode: !self.variant.has_fpu(),
-                }));
+                })));
             }
             Role::RagRetriever => {
-                self.rag = Some(MicroRAG::new(RAGConfig::default()));
-                self.hnsw = Some(MicroHNSW::new(HNSWConfig::default()));
+                self.rag = Some(Box::new(MicroRAG::new(RAGConfig::default())));
+                self.hnsw = Some(Box::new(MicroHNSW::new(HNSWConfig::default())));
             }
             Role::AnomalySentinel => {
                 self.anomaly = Some(AnomalyDetector::new(AnomalyConfig::default()));
             }
             Role::MemoryArchivist => {
-                self.memory = Some(SemanticMemory::new());
+                self.memory = Some(Box::new(SemanticMemory::new()));
             }
             Role::LoraAdapter => {
                 let cfg = LoRAConfig { rank: 2, dim: EMBED_DIM, scale: 8, frozen: false };
@@ -216,7 +215,7 @@ impl TinyAgent {
                 // The drafter holds an HNSW index for context lookup; the
                 // SpeculativeDecoder itself is constructed per-request from
                 // FederationConfig, so we don't keep it here.
-                self.hnsw = Some(MicroHNSW::new(HNSWConfig::default()));
+                self.hnsw = Some(Box::new(MicroHNSW::new(HNSWConfig::default())));
             }
             Role::PipelineRelay => {
                 // Relay is stateless on data; routing comes from the

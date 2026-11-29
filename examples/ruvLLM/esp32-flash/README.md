@@ -509,6 +509,11 @@ cargo build --features host-test --no-default-features
 cargo build --target wasm32-unknown-unknown --features wasm --no-default-features
 ```
 
+To smoke-test ESP32-S3 startup without a board, run `bash tests/esp32s3-boot.sh`
+from this directory with the ESP Rust toolchain active and `ldproxy`, `espflash`,
+and ESP-EMU 1.3.0 (`esp-emu`) on `PATH`. The test builds a release image for an
+emulated N16R8 and checks that the firmware starts and answers `role` over UART0.
+
 ---
 
 ## API Usage (Library)
