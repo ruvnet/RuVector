@@ -77,7 +77,7 @@ pub use precision::{
     Quantizer5Bit, Quantizer7Bit,
 };
 pub use predictor::{LowRankPredictor, Predictor};
-pub use sparse::{FeedForward, SparseFfn};
+pub use sparse::{FeedForward, SparseFfn, TernarySparseFfn};
 
 /// Sparse inference engine that coordinates prediction and computation
 pub struct SparseInferenceEngine {
