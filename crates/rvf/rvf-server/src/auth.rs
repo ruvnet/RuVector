@@ -49,11 +49,40 @@ impl std::fmt::Debug for AuthToken {
 }
 
 /// Wrap `router` so every route except [`HEALTH_PATH`] requires the token.
-/// With no token the router is returned unchanged.
+/// With no token (loopback-only mode) requests must carry a loopback `Host`
+/// header, so a page in the user's browser cannot reach the store through a
+/// DNS-rebound name.
 pub fn protect(router: Router, token: Option<AuthToken>) -> Router {
     match token {
         Some(t) => router.layer(middleware::from_fn_with_state(t, require_bearer)),
-        None => router,
+        None => router.layer(middleware::from_fn(require_loopback_host)),
+    }
+}
+
+/// True when `host` (a `Host` header value, optionally with a port) names
+/// the local machine: `localhost`, a loopback IPv4 address or `[::1]`.
+fn is_loopback_host(host: &str) -> bool {
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((inner, _)) => inner,
+            None => return false,
+        }
+    } else {
+        host.rsplit_once(':').map_or(host, |(name, _)| name)
+    };
+    name.eq_ignore_ascii_case("localhost")
+        || name
+            .parse::<std::net::IpAddr>()
+            .map_or(false, |ip| ip.is_loopback())
+}
+
+async fn require_loopback_host(req: Request, next: Next) -> Response {
+    match req.headers().get(header::HOST) {
+        // Browsers always send Host; a request without one is not a
+        // DNS-rebinding vector.
+        None => next.run(req).await,
+        Some(v) if v.to_str().map_or(false, is_loopback_host) => next.run(req).await,
+        Some(_) => (StatusCode::FORBIDDEN, "forbidden host").into_response(),
     }
 }
 
