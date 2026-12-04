@@ -3598,10 +3598,14 @@ impl RvfStore {
         self.options.metric = manifest.metric;
         // Pre-size the slab from the manifest so the cold-open load does a
         // single allocation instead of growing through repeated doublings.
-        self.vectors = VectorData::with_capacity(
-            manifest.dimension,
-            usize::try_from(manifest.total_vectors).unwrap_or(0),
-        );
+        // `total_vectors` is untrusted file data: cap it by how many VEC rows
+        // (8-byte id + dim f32s) the file could actually hold, so a forged
+        // count cannot make open() request an unbounded allocation.
+        let row_bytes = (manifest.dimension as u64) * 4 + 8;
+        let file_len = self.file.metadata().map(|m| m.len()).unwrap_or(0);
+        let presize = manifest.total_vectors.min(file_len / row_bytes);
+        self.vectors =
+            VectorData::with_capacity(manifest.dimension, usize::try_from(presize).unwrap_or(0));
         self.deletion_bitmap = DeletionBitmap::from_ids(&manifest.deleted_ids);
 
         self.segment_dir = manifest
