@@ -442,6 +442,16 @@ class Collection:
         ``backend="rabitq"`` filters every candidate client-side either
         way (no native filter pushdown in that backend, documented since
         M1.5).
+
+        ``overfetch`` (default 4, max ``MAX_OVERFETCH``) is how many
+        candidates per wanted hit to ask the index for. On ``hnsw`` it only
+        matters when ``filter`` is given (the unfiltered path fetches
+        exactly ``k``). On ``rabitq`` it applies to *every* search,
+        filtered or not, and the exact-rerank pool scales with the number
+        of candidates requested — so alongside ``rerank_factor`` it is a
+        recall/latency knob: lower is faster but loses recall, higher
+        recovers recall at more cost. Random Gaussian vectors are a hard
+        case for 1-bit codes; real embeddings usually need less.
         """
         _check_int_range(k, "k", 1, MAX_K)
         _check_int_range(overfetch, "overfetch", 1, MAX_OVERFETCH)
