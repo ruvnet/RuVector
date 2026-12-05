@@ -81,7 +81,8 @@ coll.save(path: str | Path) -> None
 coll.insert(vector: NDArray[np.float32], metadata: dict | None = None) -> int          # returns new id
 coll.insert_batch(vectors: NDArray[np.float32], metadatas: list[dict | None] | None = None) -> list[int]
 coll.search(query: NDArray[np.float32], k: int = 10, filter: dict | Callable | None = None,
-            rerank_factor: int | None = None) -> list[SearchHit]   # SearchHit: .id .score .metadata
+            rerank_factor: int | None = None,
+            overfetch: int = 4) -> list[SearchHit]   # SearchHit: .id .score .metadata
 coll.delete(id: int) -> None            # soft delete (tombstone)
 coll.vacuum() -> int                    # physically rebuild, reclaim tombstoned space; returns rows dropped
 coll.get_metadata(id: int) -> dict | None
@@ -106,6 +107,14 @@ code). `rabitq` always filters Python-side regardless of which form is used.
   internally (0..2³²-1) — `Collection` raises `CollectionError` if you try to use an id outside
   that range with this backend. `coll.metric` always reports `"squared_l2"` for this backend
   (it doesn't support a configurable metric, unlike `hnsw`).
+
+  On `rabitq`, `search(..., overfetch=4)` is a recall knob alongside `rerank_factor`: the
+  backend asks the index for `k * overfetch` candidates on every search, filtered or not, and
+  the exact-rerank pool scales with that count. On 30,000 x 256 random-Gaussian vectors
+  (`rerank_factor=20`, k=10) recall@10 was 0.50 at `overfetch=1`, 0.63 at 2 and 0.82 at 5, with
+  latency rising accordingly. Gaussian data is a hard case for 1-bit codes, so real embeddings
+  will differ; measure with `ruvector benchmark --recall-k`. On `hnsw`, `overfetch` only matters
+  when a `filter` is given.
 
 ### Lower-level classes
 
