@@ -56,20 +56,30 @@ function validateRvfPath(filePath) {
   if (filePath.includes('\0')) {
     throw new Error('Path contains null bytes');
   }
-  // Resolve to absolute, then canonicalize via realpath if it exists
+  // Resolve to absolute, then canonicalize so symlinks cannot escape the roots.
+  // For a path that does not exist yet, canonicalize its nearest existing
+  // ancestor (any number of levels up) and re-append the missing tail; a
+  // dangling symlink anywhere on the path is refused outright because the
+  // write would follow it to wherever it points.
   let resolved = path.resolve(filePath);
-  try {
-    // Resolve symlinks for existing paths to prevent symlink-based escapes
-    resolved = fs.realpathSync(resolved);
-  } catch {
-    // Path doesn't exist yet — resolve the parent directory
-    const parentDir = path.dirname(resolved);
-    try {
-      const realParent = fs.realpathSync(parentDir);
-      resolved = path.join(realParent, path.basename(resolved));
-    } catch {
-      // Parent doesn't exist either — keep the resolved path for the block check
+  const missing = [];
+  let probe = resolved;
+  for (;;) {
+    let exists = true;
+    try { fs.lstatSync(probe); } catch { exists = false; }
+    if (exists) {
+      try {
+        probe = fs.realpathSync(probe);
+      } catch {
+        throw new Error(`Access denied: '${probe}' is a dangling symbolic link`);
+      }
+      resolved = path.join(probe, ...missing);
+      break;
     }
+    const up = path.dirname(probe);
+    if (up === probe) break; // nothing on the path exists: keep the lexical path
+    missing.unshift(path.basename(probe));
+    probe = up;
   }
   // Confine to the working directory plus any roots the operator opted into via
   // RUVECTOR_MCP_ROOTS (path-delimited). Anything else is refused: a denylist
