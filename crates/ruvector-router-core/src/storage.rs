@@ -13,6 +13,13 @@ const VECTORS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("vector
 const METADATA_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("metadata");
 const INDEX_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("index");
 
+/// Upper bound on the bytes one stored vector may claim while it is decoded.
+///
+/// Records come from a database file on disk, which may be corrupt or crafted.
+/// Without a limit, a length prefix of a few bytes makes the decoder reserve an
+/// arbitrarily large buffer and abort the process on allocation failure.
+pub const MAX_RECORD_DECODE_BYTES: usize = 64 * 1024 * 1024;
+
 /// Storage backend for vector database
 pub struct Storage {
     db: Arc<Database>,
@@ -187,9 +194,11 @@ impl Storage {
         };
 
         if let Some(bytes) = table.get(id)? {
-            let (vector, _): (Vec<f32>, usize) =
-                bincode::decode_from_slice(bytes.value(), bincode::config::standard())
-                    .map_err(|e| VectorDbError::Serialization(e.to_string()))?;
+            let (vector, _): (Vec<f32>, usize) = bincode::decode_from_slice(
+                bytes.value(),
+                bincode::config::standard().with_limit::<MAX_RECORD_DECODE_BYTES>(),
+            )
+            .map_err(|e| VectorDbError::Serialization(e.to_string()))?;
 
             // Update cache
             self.vector_cache
@@ -342,5 +351,29 @@ mod tests {
         storage.insert(&entry).unwrap();
         assert!(storage.delete("test1").unwrap());
         assert!(storage.get("test1").unwrap().is_none());
+    }
+
+    #[test]
+    fn crafted_record_length_prefix_is_rejected_not_allocated() {
+        let dir = tempdir().unwrap();
+        let storage = Storage::new(dir.path().join("crafted.db")).unwrap();
+
+        // A stored vector whose bincode length prefix claims 2^62 elements
+        // with no data behind it, as a corrupt or crafted .db file would hold.
+        let mut record = vec![0xFDu8];
+        record.extend_from_slice(&(1u64 << 62).to_le_bytes());
+        {
+            let txn = storage.db.begin_write().unwrap();
+            {
+                let mut table = txn.open_table(VECTORS_TABLE).unwrap();
+                table.insert("crafted", record.as_slice()).unwrap();
+            }
+            txn.commit().unwrap();
+        }
+
+        assert!(matches!(
+            storage.get("crafted"),
+            Err(VectorDbError::Serialization(_))
+        ));
     }
 }
