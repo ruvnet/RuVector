@@ -240,7 +240,8 @@ impl RematerializationPolicy {
             memory_threshold,
             min_materialized,
             cost_model: RematerializationCostModel::default(),
-            memory_tracker: MemoryTracker::new(16 * 1024 * 1024 * 1024), // 16GB default
+            // 16GB default, clamped to the address space on 32-bit targets.
+            memory_tracker: MemoryTracker::new(usize::try_from(16u64 << 30).unwrap_or(usize::MAX)),
         }
     }
 
