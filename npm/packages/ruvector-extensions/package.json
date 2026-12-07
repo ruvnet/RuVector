@@ -52,7 +52,7 @@
     "ruvector": "^0.3.14",
     "@anthropic-ai/sdk": "^0.24.0",
     "express": "^4.22.3",
-    "ws": "^8.16.0"
+    "ws": "^8.23.0"
   },
   "peerDependencies": {
     "openai": "^4.0.0",
