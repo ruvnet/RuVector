@@ -177,14 +177,77 @@ async fn info_handler() -> impl IntoResponse {
     }))
 }
 
+/// Upper bounds for request-controlled benchmark sizes. The server is
+/// reachable without authentication, so every size that drives an
+/// allocation or a loop must be bounded before any work starts.
+const MAX_DIMS: usize = 4096;
+const MAX_NUM_VECTORS: usize = 1_000_000;
+const MAX_NUM_QUERIES: usize = 100_000;
+const MAX_K: usize = 1000;
+/// Cap on `num_vectors * dims` (f32 elements) held in memory at once.
+const MAX_TOTAL_ELEMENTS: usize = 50_000_000;
+
+/// Reject benchmark parameters that are zero or exceed the server limits.
+fn validate_request(request: &BenchmarkRequest) -> std::result::Result<(), String> {
+    let check = |name: &str, value: usize, max: usize| {
+        if value == 0 || value > max {
+            Err(format!("{} must be between 1 and {}", name, max))
+        } else {
+            Ok(())
+        }
+    };
+    check("dims", request.dims, MAX_DIMS)?;
+    check("num_vectors", request.num_vectors, MAX_NUM_VECTORS)?;
+    check("num_queries", request.num_queries, MAX_NUM_QUERIES)?;
+    check("k", request.k, MAX_K)?;
+    match request.num_vectors.checked_mul(request.dims) {
+        Some(total) if total <= MAX_TOTAL_ELEMENTS => Ok(()),
+        _ => Err(format!(
+            "num_vectors * dims must not exceed {}",
+            MAX_TOTAL_ELEMENTS
+        )),
+    }
+}
+
+/// Clears the `running` flag when dropped, so an error or panic inside a
+/// benchmark cannot leave the server permanently refusing new runs.
+struct RunningGuard(Arc<Mutex<bool>>);
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.0.try_lock() {
+            *running = false;
+            return;
+        }
+        let flag = Arc::clone(&self.0);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                *flag.lock().await = false;
+            });
+        }
+    }
+}
+
 /// Run benchmark endpoint
 async fn benchmark_handler(
     State(state): State<AppState>,
     Json(request): Json<BenchmarkRequest>,
 ) -> impl IntoResponse {
-    // Check if benchmark is already running
+    if let Err(msg) = validate_request(&request) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(BenchmarkResponse {
+                status: "error",
+                message: "Invalid benchmark parameters".to_string(),
+                result: None,
+                error: Some(msg),
+            }),
+        );
+    }
+
+    // Check and set the running flag in a single critical section
     {
-        let running = state.running.lock().await;
+        let mut running = state.running.lock().await;
         if *running {
             return (
                 StatusCode::CONFLICT,
@@ -196,13 +259,9 @@ async fn benchmark_handler(
                 }),
             );
         }
-    }
-
-    // Set running flag
-    {
-        let mut running = state.running.lock().await;
         *running = true;
     }
+    let running_guard = RunningGuard(Arc::clone(&state.running));
 
     // Run benchmark based on type
     let result = match request.benchmark_type.as_str() {
@@ -225,10 +284,7 @@ async fn benchmark_handler(
     };
 
     // Clear running flag
-    {
-        let mut running = state.running.lock().await;
-        *running = false;
-    }
+    drop(running_guard);
 
     match result {
         Ok(benchmark_result) => {
@@ -502,4 +558,75 @@ async fn run_hnsw_benchmark(
     );
 
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn new_state() -> AppState {
+        AppState {
+            results: Arc::new(Mutex::new(Vec::new())),
+            running: Arc::new(Mutex::new(false)),
+        }
+    }
+
+    fn request(
+        dims: usize,
+        num_vectors: usize,
+        num_queries: usize,
+        k: usize,
+        benchmark_type: &str,
+    ) -> BenchmarkRequest {
+        BenchmarkRequest {
+            dims,
+            num_vectors,
+            num_queries,
+            k,
+            benchmark_type: benchmark_type.to_string(),
+        }
+    }
+
+    async fn status_of(state: &AppState, req: BenchmarkRequest) -> StatusCode {
+        benchmark_handler(State(state.clone()), Json(req))
+            .await
+            .into_response()
+            .status()
+    }
+
+    #[tokio::test]
+    async fn out_of_range_sizes_are_rejected_and_server_stays_available() {
+        let state = new_state();
+        let bad = [
+            request(128, 100, 0, 10, "distance"),
+            request(128, usize::MAX / 2, 4, 10, "distance"),
+            request(usize::MAX / 2, 4, 4, 10, "hnsw"),
+            request(0, 100, 4, 10, "distance"),
+            request(128, 100, 4, 0, "hnsw"),
+            request(MAX_DIMS, MAX_NUM_VECTORS, 4, 10, "distance"),
+        ];
+        for req in bad {
+            assert_eq!(status_of(&state, req).await, StatusCode::BAD_REQUEST);
+        }
+        assert!(!*state.running.lock().await, "running flag must not stick");
+
+        // A valid small benchmark still runs after the rejected requests.
+        assert_eq!(
+            status_of(&state, request(8, 100, 4, 5, "distance")).await,
+            StatusCode::OK
+        );
+        assert!(!*state.running.lock().await, "running flag must be cleared");
+    }
+
+    #[test]
+    fn default_request_is_within_limits() {
+        let req = request(
+            default_dims(),
+            default_num_vectors(),
+            default_num_queries(),
+            default_k(),
+            "",
+        );
+        assert!(validate_request(&req).is_ok());
+    }
 }
