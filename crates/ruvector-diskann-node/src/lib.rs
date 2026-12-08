@@ -66,7 +66,7 @@ impl DiskAnn {
     #[napi]
     pub fn insert_batch(&self, ids: Vec<String>, vectors: Float32Array, dim: u32) -> Result<()> {
         let d = dim as usize;
-        let data: Vec<f32> = vectors.to_vec();
+        let data: &[f32] = vectors.as_ref();
         if data.len() != ids.len() * d {
             return Err(Error::from_reason(format!(
                 "Expected {} floats ({} ids x {} dim), got {}",
@@ -76,13 +76,9 @@ impl DiskAnn {
                 data.len()
             )));
         }
-        let mut batch = Vec::with_capacity(ids.len());
-        for (i, id) in ids.into_iter().enumerate() {
-            batch.push((id, data[i * d..(i + 1) * d].to_vec()));
-        }
-        self.inner
-            .write()
-            .insert_batch(batch)
+        let mut guard = self.inner.write();
+        guard
+            .insert_flat_batch(ids, data)
             .map_err(|e| Error::from_reason(e.to_string()))
     }
 
@@ -171,6 +167,12 @@ impl DiskAnn {
         self.inner.read().count() as u32
     }
 
+    /// Whether vector storage is backed by a read-through memory map (`loadMmap`)
+    #[napi]
+    pub fn is_mmap_backed(&self) -> bool {
+        self.inner.read().is_mmap_backed()
+    }
+
     /// Save index to disk
     #[napi]
     pub fn save(&self, dir: String) -> Result<()> {
@@ -180,10 +182,21 @@ impl DiskAnn {
             .map_err(|e| Error::from_reason(e.to_string()))
     }
 
-    /// Load index from disk
+    /// Load index from disk into owned RAM
     #[napi(factory)]
     pub fn load(dir: String) -> Result<Self> {
         let index = CoreIndex::load(std::path::Path::new(&dir))
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        Ok(Self {
+            inner: Arc::new(RwLock::new(index)),
+        })
+    }
+
+    /// Load index from disk with vectors served read-through from a memory map
+    /// so RSS stays proportional to the queried working set instead of the full vector slab.
+    #[napi(factory)]
+    pub fn load_mmap(dir: String) -> Result<Self> {
+        let index = CoreIndex::load_mmap(std::path::Path::new(&dir))
             .map_err(|e| Error::from_reason(e.to_string()))?;
         Ok(Self {
             inner: Arc::new(RwLock::new(index)),
