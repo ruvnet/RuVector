@@ -30,6 +30,7 @@ thiserror = { workspace = true }
 rand = { workspace = true }
 parking_lot = "0.12"
 bytemuck = { version = "1.14", features = ["derive"] }
+ruvector-rabitq = { path = "../ruvector-rabitq", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # `rand` (used by PQ k-means training) pulls getrandom 0.2 transitively, which
@@ -39,7 +40,6 @@ getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 simsimd = { workspace = true, optional = true }
-ruvector-rabitq = { path = "../ruvector-rabitq", optional = true }
 
 [dev-dependencies]
 tempfile = "3.9"
