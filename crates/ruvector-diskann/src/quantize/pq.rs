@@ -5,6 +5,7 @@
 
 use crate::distance::{l2_squared, FlatVectors};
 use crate::error::{DiskAnnError, Result};
+use crate::quantize::Quantizer;
 use bincode::{Decode, Encode};
 use rand::prelude::*;
 use rand::rngs::StdRng;
@@ -18,6 +19,15 @@ const PQ_CENTROIDS: usize = 256;
 /// Subsampling avoids `O(N)` Lloyd sweeps across millions of vectors while preserving
 /// centroid accuracy, matching standard Faiss / DiskANN PQ training practice.
 const MAX_PQ_TRAINING_SAMPLES: usize = 32_768;
+
+/// Per-query precomputed state for PQ: the flat asymmetric distance table
+/// (`m * 256` f32s) plus a back-reference to `m` so [`Quantizer::distance`]
+/// can compute the lookup without re-reading the centroids.
+#[derive(Clone, Debug)]
+pub struct PqQuery {
+    /// Flat table[subspace * 256 + centroid] = sub-distance.
+    pub table: Vec<f32>,
+}
 
 /// Product Quantizer with M subspaces, 256 centroids each (1 byte per subspace)
 #[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
@@ -345,6 +355,40 @@ fn train_subspace(
         .chunks_exact(dsub)
         .map(<[f32]>::to_vec)
         .collect()
+}
+
+impl Quantizer for ProductQuantizer {
+    type Query = PqQuery;
+
+    fn dim(&self) -> usize {
+        self.dim
+    }
+
+    fn code_bytes(&self) -> usize {
+        self.m
+    }
+
+    fn is_trained(&self) -> bool {
+        self.trained
+    }
+
+    fn train(&mut self, vectors: &[Vec<f32>], iterations: usize) -> Result<()> {
+        ProductQuantizer::train(self, vectors, iterations)
+    }
+
+    fn encode(&self, vector: &[f32]) -> Result<Vec<u8>> {
+        ProductQuantizer::encode(self, vector)
+    }
+
+    fn prepare_query(&self, query: &[f32]) -> Result<Self::Query> {
+        let table = self.build_distance_table(query)?;
+        Ok(PqQuery { table })
+    }
+
+    #[inline]
+    fn distance(&self, query: &Self::Query, code: &[u8]) -> f32 {
+        crate::distance::pq_asymmetric_distance(code, &query.table, 256)
+    }
 }
 
 #[cfg(test)]

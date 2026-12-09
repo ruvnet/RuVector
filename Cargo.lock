@@ -9462,6 +9462,7 @@ dependencies = [
  "parking_lot 0.12.5",
  "rand 0.8.6",
  "rayon",
+ "ruvector-rabitq",
  "serde",
  "serde_json",
  "simsimd",
