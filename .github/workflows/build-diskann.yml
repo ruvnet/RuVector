@@ -144,7 +144,8 @@ jobs:
           cd npm/packages/diskann
           # index.js loads ./ruvector-diskann.linux-arm64-gnu.node first.
           cp index.linux-arm64-gnu.node ruvector-diskann.linux-arm64-gnu.node
-          qemu-aarch64 -cpu cortex-a72 -L /usr/aarch64-linux-gnu "$RUNNER_TEMP/node-v20.18.1-linux-arm64/bin/node" test.js
+          # test.js's RSS probe spawns a child node, which cannot run natively here; skip it under qemu.
+          DISKANN_SKIP_RSS_PROBE=1 qemu-aarch64 -cpu cortex-a72 -L /usr/aarch64-linux-gnu "$RUNNER_TEMP/node-v20.18.1-linux-arm64/bin/node" test.js
 
       - name: Test native module (native platform only)
         if: |
