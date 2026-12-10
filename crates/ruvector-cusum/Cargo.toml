@@ -1,0 +1,20 @@
+[package]
+name = "ruvector-cusum"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+description = "Two-sided tabular CUSUM drift detection with a self-starting baseline: no_std, no dependencies"
+authors = ["Ruvector Team"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ruvnet/ruvector"
+keywords = ["cusum", "drift", "change-point", "telemetry", "ruvector"]
+categories = ["algorithms", "science", "no-std"]
+readme = "README.md"
+
+[dependencies]
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
