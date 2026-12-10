@@ -24,7 +24,7 @@ DiskANN is the SSD-friendly graph index from Microsoft Research that powers bill
 
 - **Vamana graph** with two-pass construction (α=1.0 then α=1.2) and α-robust pruning — the published DiskANN algorithm, not a clone of HNSW.
 - **Optional Product Quantization** (M subspaces × 256 centroids, trained with k-means++ / Lloyd's) for compressed in-memory codes + fast distance tables.
-- **Memory-mapped persistence** — `save()` writes a flat slab + graph + (optional) PQ codes; `load()` mmaps so the OS pages in only touched vectors.
+- **Memory-mapped persistence** — `save()` writes a flat slab + graph + (optional) PQ codes; `loadMmap()` serves vectors read-through from an mmap so the OS pages in only touched vectors (`load()` materializes the slab in RAM).
 - **Async builds and searches** that off-load to a blocking thread pool so the Node event loop stays responsive.
 - **Batch insert** API for high-throughput ingestion of millions of vectors.
 - **Delete** support (tombstoned, with graph edges repaired in place — no rebuild needed).
@@ -127,8 +127,10 @@ const hits: DiskAnnSearchResult[] = index.search(query, 10);
 | `searchAsync(query, k): Promise<DiskAnnSearchResult[]>` | Async k-NN search |
 | `delete(id: string): boolean` | Tombstone a vector; it disappears from results immediately (returns `false` if unknown) |
 | `count(): number` | Number of vectors currently in the index |
+| `isMmapBacked(): boolean` | Whether vector storage is backed by a read-through memory map |
 | `save(dir: string): void` | Persist index files into `dir` |
-| `static load(dir: string): DiskAnn` | Load and mmap an index from `dir` |
+| `static load(dir: string): DiskAnn` | Load an index into RAM from `dir` |
+| `static loadMmap(dir: string): DiskAnn` | Load an index from `dir` with read-through mmap vector storage |
 
 Search results are `{ id: string, distance: number }`, where `distance` is squared-L2.
 

@@ -9,6 +9,8 @@ use crate::error::{DiskAnnError, Result};
 use crate::graph::VamanaGraph;
 use crate::pq::ProductQuantizer;
 use memmap2::MmapOptions;
+use rand::rngs::StdRng;
+use rand::SeedableRng;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -78,8 +80,10 @@ pub struct DiskAnnIndex {
     graph: Option<VamanaGraph>,
     /// Product quantizer (optional)
     pq: Option<ProductQuantizer>,
-    /// PQ codes for all vectors
-    pq_codes: Vec<Vec<u8>>,
+    /// Contiguous PQ codes for all vectors (`n * m` bytes; empty when PQ is disabled)
+    pq_codes: Vec<u8>,
+    /// Fixed seed for graph construction and PQ training; `None` draws from OS entropy.
+    seed: Option<u64>,
     /// Whether index has been built
     built: bool,
     /// Small pool of reusable visited sets for shared-reference searches.
@@ -100,9 +104,21 @@ impl DiskAnnIndex {
             graph: None,
             pq: None,
             pq_codes: Vec::new(),
+            seed: None,
             built: false,
             visited_pool: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Fix the seed used by [`build`](Self::build) for graph construction and PQ training.
+    ///
+    /// With a seed, two builds over the same vectors and config produce identical graphs and
+    /// codes, regardless of Rayon thread count. Without one (the default) each build draws
+    /// fresh entropy, so graphs differ run to run.
+    #[must_use]
+    pub fn with_seed(mut self, seed: u64) -> Self {
+        self.seed = Some(seed);
+        self
     }
 
     /// Insert a vector with a string ID
@@ -141,6 +157,48 @@ impl DiskAnnIndex {
         Ok(())
     }
 
+    /// Insert `ids.len()` vectors from a contiguous `ids.len() * dim` float slice
+    /// without per-vector intermediate `Vec<f32>` allocations.
+    pub fn insert_flat_batch(&mut self, ids: Vec<String>, flat_vectors: &[f32]) -> Result<()> {
+        if self.vectors.is_mmap_backed() {
+            return Err(DiskAnnError::InvalidConfig(
+                "cannot insert into an mmap-loaded index (read-only, read-through storage); use DiskAnnIndex::load() instead of load_mmap() if further inserts are needed".to_string(),
+            ));
+        }
+        let expected_floats = ids.len().checked_mul(self.config.dim).ok_or_else(|| {
+            DiskAnnError::InvalidConfig("batch vector count overflowed usize".to_string())
+        })?;
+        if flat_vectors.len() != expected_floats {
+            return Err(DiskAnnError::DimensionMismatch {
+                expected: expected_floats,
+                actual: flat_vectors.len(),
+            });
+        }
+        if ids.is_empty() {
+            return Ok(());
+        }
+
+        let base_idx = self.vectors.len();
+        self.id_reverse.reserve(ids.len());
+        for (offset, id) in ids.iter().enumerate() {
+            if self.id_reverse.contains_key(id) {
+                for prev in &ids[..offset] {
+                    self.id_reverse.remove(prev);
+                }
+                return Err(DiskAnnError::InvalidConfig(format!("Duplicate ID: {id}")));
+            }
+            self.id_reverse
+                .insert(id.clone(), (base_idx + offset) as u32);
+        }
+
+        let new_total = base_idx + ids.len();
+        self.tombstones.resize(new_total.div_ceil(64), 0);
+        self.id_map.extend(ids);
+        self.vectors.extend_flat(flat_vectors, new_total - base_idx);
+        self.built = false;
+        Ok(())
+    }
+
     /// Build the index (must be called after all inserts, before search)
     pub fn build(&mut self) -> Result<()> {
         let n = self.vectors.len();
@@ -150,17 +208,13 @@ impl DiskAnnIndex {
 
         // Train PQ if configured
         if self.config.pq_subspaces > 0 {
-            // Collect vectors for PQ training
-            let vecs: Vec<Vec<f32>> = (0..n).map(|i| self.vectors.get(i).to_vec()).collect();
             let mut pq = ProductQuantizer::new(self.config.dim, self.config.pq_subspaces)?;
-            pq.train(&vecs, self.config.pq_iterations)?;
-
-            self.pq_codes = vecs
-                .iter()
-                .map(|v| pq.encode(v))
-                .collect::<Result<Vec<_>>>()?;
-
+            pq.train_flat(&self.vectors, self.config.pq_iterations, self.seed)?;
+            self.pq_codes = pq.encode_flat(&self.vectors)?;
             self.pq = Some(pq);
+        } else {
+            self.pq = None;
+            self.pq_codes.clear();
         }
 
         // Build Vamana graph on flat storage
@@ -170,10 +224,15 @@ impl DiskAnnIndex {
             self.config.build_beam,
             self.config.alpha,
         );
-        graph.build(&self.vectors)?;
-        for deleted in 0..n {
-            if self.is_tombstoned(deleted) {
-                graph.repair_deleted(&self.vectors, deleted as u32, &self.tombstones);
+        match self.seed {
+            Some(seed) => graph.build_with_rng(&self.vectors, &mut StdRng::seed_from_u64(seed))?,
+            None => graph.build(&self.vectors)?,
+        }
+        if self.deleted_count > 0 {
+            for deleted in 0..n {
+                if self.is_tombstoned(deleted) {
+                    graph.repair_deleted(&self.vectors, deleted as u32, &self.tombstones);
+                }
             }
         }
         self.graph = Some(graph);
@@ -234,10 +293,25 @@ impl DiskAnnIndex {
     ) -> Result<Vec<SearchResult>> {
         self.validate_search(query)?;
 
-        let graph = self.graph.as_ref().unwrap();
+        let graph = self.graph.as_ref().expect("built flag checked above");
         let beam = self.config.search_beam.max(k);
 
-        let (candidates, _) = graph.greedy_search_fast(&self.vectors, query, beam, visited);
+        let (candidates, _) = if let Some(ref pq) = self.pq {
+            if self.pq_codes.len() == self.vectors.len() * pq.m {
+                // Widen the cheap in-RAM PQ traversal beam 4x to absorb subspace
+                // quantization variance before exact-distance re-ranking of the shortlist.
+                let pq_beam = beam.saturating_mul(4);
+                pq.fill_distance_table(query, &mut visited.pq_table)?;
+                let pq_table = std::mem::take(&mut visited.pq_table);
+                let out = graph.greedy_search_pq(&self.pq_codes, pq.m, &pq_table, pq_beam, visited);
+                visited.pq_table = pq_table;
+                out
+            } else {
+                graph.greedy_search_fast(&self.vectors, query, beam, visited)
+            }
+        } else {
+            graph.greedy_search_fast(&self.vectors, query, beam, visited)
+        };
 
         // Re-rank candidates with exact distance
         let mut scored: Vec<(u32, f32)> = candidates
@@ -245,7 +319,7 @@ impl DiskAnnIndex {
             .filter(|&id| !self.is_tombstoned(id as usize))
             .map(|id| (id, l2_squared(self.vectors.get(id as usize), query)))
             .collect();
-        scored.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
+        scored.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
 
         Ok(scored
             .into_iter()
@@ -274,6 +348,11 @@ impl DiskAnnIndex {
     /// Get the number of vectors in the index
     pub fn count(&self) -> usize {
         self.vectors.len() - self.deleted_count
+    }
+
+    /// Whether vector storage is backed by a read-through memory map (`load_mmap`).
+    pub fn is_mmap_backed(&self) -> bool {
+        self.vectors.is_mmap_backed()
     }
 
     /// Delete a vector by ID and locally repair its live in-neighbors.
@@ -424,13 +503,9 @@ impl DiskAnnIndex {
                 .map_err(|e| DiskAnnError::Serialization(e.to_string()))?;
             fs::write(&pq_path, pq_bytes)?;
 
-            // Save PQ codes
+            // Save contiguous PQ codes in one write
             let codes_path = dir.join("pq_codes.bin");
-            let mut f = BufWriter::new(File::create(&codes_path)?);
-            for codes in &self.pq_codes {
-                f.write_all(codes)?;
-            }
-            f.flush()?;
+            fs::write(&codes_path, &self.pq_codes)?;
         }
 
         // Save config
@@ -678,8 +753,7 @@ impl DiskAnnIndex {
                     codes_bytes.len()
                 )));
             }
-            let codes = codes_bytes.chunks_exact(m).map(<[u8]>::to_vec).collect();
-            (Some(pq), codes)
+            (Some(pq), codes_bytes)
         } else {
             (None, Vec::new())
         };
@@ -694,6 +768,7 @@ impl DiskAnnIndex {
             graph,
             pq,
             pq_codes,
+            seed: None,
             built,
             visited_pool: Mutex::new(vec![VisitedSet::new(n)]),
         })
@@ -881,6 +956,102 @@ mod tests {
 
         let results = index.search(&query, 5).unwrap();
         assert_eq!(results[0].id, "vec-10");
+    }
+
+    #[test]
+    fn test_pq_wired_into_search_traversal() {
+        // Prove PQ codes actually steer graph traversal (rather than being dead storage):
+        // build an index where `search_beam` is much smaller than `n`, verify normal PQ
+        // search finds the exact target, then overwrite `pq_codes` so every neighbor near
+        // the target maps to the worst centroid and verify traversal is steered elsewhere.
+        let dim = 32;
+        let n = 400;
+        let mut index = DiskAnnIndex::new(DiskAnnConfig {
+            dim,
+            max_degree: 8,
+            build_beam: 32,
+            search_beam: 4,
+            alpha: 1.2,
+            pq_subspaces: 4,
+            pq_iterations: 8,
+            ..Default::default()
+        });
+
+        let data = random_vectors(n, dim);
+        // Pick a target distinct from the medoid.
+        index.insert_batch(data.clone()).unwrap();
+        index.build().unwrap();
+
+        let medoid = index.graph.as_ref().unwrap().medoid as usize;
+        let target = if medoid == 17 { 18 } else { 17 };
+        let query = data[target].1.clone();
+
+        let good_hits = index.search(&query, 1).unwrap();
+        assert_eq!(good_hits[0].id, format!("vec-{target}"));
+
+        // Build the query's PQ table and find the worst (highest-distance) code per subspace
+        // and the best (lowest-distance) code per subspace.
+        let pq = index.pq.as_ref().unwrap();
+        let table = pq.build_distance_table(&query).unwrap();
+        let m = pq.m;
+        let mut best_code = vec![0u8; m];
+        let mut worst_code = vec![0u8; m];
+        for sub in 0..m {
+            let slice = &table[sub * 256..(sub + 1) * 256];
+            best_code[sub] = slice
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap()
+                .0 as u8;
+            worst_code[sub] = slice
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap()
+                .0 as u8;
+        }
+
+        // Assign `best_code` to all nodes except `target` (and `target`'s immediate region),
+        // and `worst_code` to `target`, so PQ beam traversal (`pq_beam = 16`) avoids `target`.
+        for i in 0..n {
+            let src = if i == target { &worst_code } else { &best_code };
+            index.pq_codes[i * m..(i + 1) * m].copy_from_slice(src);
+        }
+
+        let poisoned_hits = index.search(&query, 1).unwrap();
+        assert_ne!(
+            poisoned_hits[0].id,
+            format!("vec-{target}"),
+            "search() ignored pq_codes during graph traversal"
+        );
+    }
+
+    #[test]
+    fn test_insert_flat_batch_and_duplicate_rollback() {
+        let dim = 8;
+        let mut index = DiskAnnIndex::new(DiskAnnConfig {
+            dim,
+            max_degree: 8,
+            build_beam: 16,
+            search_beam: 16,
+            ..Default::default()
+        });
+        let flat: Vec<f32> = (0..10 * dim).map(|x| x as f32 * 0.1).collect();
+        let ids: Vec<String> = (0..10).map(|i| format!("id-{i}")).collect();
+        index.insert_flat_batch(ids, &flat).unwrap();
+        assert_eq!(index.count(), 10);
+
+        // Duplicate within a subsequent batch must roll back cleanly without mutating count.
+        let dup_ids = vec!["fresh-0".to_string(), "id-3".to_string()];
+        let dup_flat = vec![0.0f32; 2 * dim];
+        assert!(index.insert_flat_batch(dup_ids, &dup_flat).is_err());
+        assert_eq!(index.count(), 10);
+        assert!(!index.id_reverse.contains_key("fresh-0"));
+
+        index.build().unwrap();
+        let hits = index.search(&flat[4 * dim..5 * dim], 1).unwrap();
+        assert_eq!(hits[0].id, "id-4");
     }
 
     #[test]
@@ -1391,6 +1562,40 @@ mod tests {
         assert!(
             search_us < 10_000,
             "Search took {search_us}µs, expected <10ms"
+        );
+    }
+
+    #[test]
+    fn seeded_builds_are_identical() {
+        let build = |seed: Option<u64>| {
+            let mut idx = DiskAnnIndex::new(DiskAnnConfig {
+                dim: 16,
+                max_degree: 16,
+                build_beam: 32,
+                search_beam: 32,
+                pq_subspaces: 4,
+                ..DiskAnnConfig::default()
+            });
+            if let Some(s) = seed {
+                idx = idx.with_seed(s);
+            }
+            let mut rng = StdRng::seed_from_u64(5);
+            for i in 0..1500 {
+                use rand::Rng;
+                let v: Vec<f32> = (0..16).map(|_| rng.gen::<f32>()).collect();
+                idx.insert(format!("v{i}"), v).unwrap();
+            }
+            idx.build().unwrap();
+            (
+                idx.graph.as_ref().unwrap().neighbors.clone(),
+                idx.pq_codes.clone(),
+            )
+        };
+        assert_eq!(build(Some(42)), build(Some(42)));
+        assert_ne!(
+            build(None).0,
+            build(None).0,
+            "unseeded builds should differ"
         );
     }
 }

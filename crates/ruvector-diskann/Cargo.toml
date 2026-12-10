@@ -8,11 +8,17 @@ repository.workspace = true
 description = "DiskANN/Vamana — SSD-friendly approximate nearest neighbor search with product quantization"
 
 [features]
-default = []
+# `rabitq` is on by default — pure-Rust dependency, no extra system deps,
+# matches the WASM build envelope. Disable with `--no-default-features` if
+# you want the leanest possible compile.
+default = ["rabitq"]
 gpu = []  # Feature flag for GPU acceleration (CUDA/Metal stubs)
 simd = ["simsimd"]
 # BET 1 (ADR-200): fixed-topology reuse + periodic rebuild under metric drift.
 reuse-under-drift = []
+# RaBitQ-backed quantizer (1-bit rotation quantization, ~32× compression).
+# See ADR-154 and `docs/research/nightly/2026-04-23-rabitq/README.md`.
+rabitq = ["dep:ruvector-rabitq"]
 
 [dependencies]
 memmap2 = { workspace = true }
@@ -24,6 +30,7 @@ thiserror = { workspace = true }
 rand = { workspace = true }
 parking_lot = "0.12"
 bytemuck = { version = "1.14", features = ["derive"] }
+ruvector-rabitq = { path = "../ruvector-rabitq", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # `rand` (used by PQ k-means training) pulls getrandom 0.2 transitively, which
@@ -46,6 +53,11 @@ harness = false
 # wasm32 SIMD128 correctness + A/B timing tests (`wasm-pack test --node`).
 wasm-bindgen-test = "0.3"
 wasm-bindgen = { workspace = true }
+
+[[bench]]
+name = "rabitq_recall"
+harness = false
+required-features = ["rabitq"]
 
 # Workspace cleanup pass: research-tier crate, doc/style churn deferred. Correctness + suspicious lints stay denied.
 [lints.rust]

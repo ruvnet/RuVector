@@ -51,9 +51,15 @@ export class DiskAnn {
   /** Get the number of vectors */
   count(): number;
 
+  /** Whether this index's vector slab is backed by a read-through memory map (`loadMmap`) */
+  isMmapBacked(): boolean;
+
   /** Save index to directory */
   save(dir: string): void;
 
-  /** Load index from directory */
+  /** Load index from directory into owned RAM */
   static load(dir: string): DiskAnn;
+
+  /** Load index from directory with vectors served read-through from a memory map */
+  static loadMmap(dir: string): DiskAnn;
 }

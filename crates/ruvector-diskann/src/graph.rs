@@ -1,16 +1,25 @@
 //! Vamana graph construction with α-robust pruning
 //!
-//! Optimized with:
-//! - FlatVectors (contiguous memory, cache-friendly)
-//! - VisitedSet (O(1) clear via generation counter)
-//! - Rayon-parallel medoid finding
+//! Parallel batched construction (ParlayANN-style prefix-doubling batches in Pass 1 +
+//! batched α-refinement in Pass 2) with thread-local reusable search scratch, software
+//! prefetching, and full expanded-path (`V ∪ N_out(p)`) pruning.
 
-use crate::distance::{l2_squared, FlatVectors, VisitedSet};
+use crate::distance::{
+    l2_squared, pq_asymmetric_distance, prefetch_vector, FlatVectors, VisitedSet,
+};
 use crate::error::{DiskAnnError, Result};
+use rand::seq::SliceRandom;
 use rand::Rng;
 use rayon::prelude::*;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+
+/// Initial fully-connected seed subgraph size (including the medoid) so early batches
+/// traverse a multi-directional geometric skeleton rather than an isolated single node.
+const INITIAL_SEED_NODES: usize = 128;
+
+/// Upper bound on parallel insertion/refinement batch size.
+const MAX_BUILD_BATCH: usize = 16_384;
 
 fn is_tombstoned(tombstones: &[u64], node: usize) -> bool {
     tombstones
@@ -18,7 +27,7 @@ fn is_tombstoned(tombstones: &[u64], node: usize) -> bool {
         .is_some_and(|word| word & (1u64 << (node % 64)) != 0)
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Candidate {
     id: u32,
     distance: f32,
@@ -26,7 +35,7 @@ struct Candidate {
 
 impl PartialEq for Candidate {
     fn eq(&self, other: &Self) -> bool {
-        self.distance.total_cmp(&other.distance) == Ordering::Equal
+        self.distance.total_cmp(&other.distance) == Ordering::Equal && self.id == other.id
     }
 }
 impl Eq for Candidate {}
@@ -37,17 +46,21 @@ impl PartialOrd for Candidate {
 }
 impl Ord for Candidate {
     fn cmp(&self, other: &Self) -> Ordering {
-        other.distance.total_cmp(&self.distance)
+        other
+            .distance
+            .total_cmp(&self.distance)
+            .then_with(|| other.id.cmp(&self.id))
     }
 }
 
+#[derive(Clone, Copy)]
 struct MaxCandidate {
     id: u32,
     distance: f32,
 }
 impl PartialEq for MaxCandidate {
     fn eq(&self, other: &Self) -> bool {
-        self.distance.total_cmp(&other.distance) == Ordering::Equal
+        self.distance.total_cmp(&other.distance) == Ordering::Equal && self.id == other.id
     }
 }
 impl Eq for MaxCandidate {}
@@ -58,7 +71,61 @@ impl PartialOrd for MaxCandidate {
 }
 impl Ord for MaxCandidate {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.distance.total_cmp(&other.distance)
+        self.distance
+            .total_cmp(&other.distance)
+            .then_with(|| self.id.cmp(&other.id))
+    }
+}
+
+/// Thread-local scratch reused across nodes within a Rayon worker during `build`.
+struct BuildScratch {
+    generation: u32,
+    visited_gens: Vec<u32>,
+    candidates: BinaryHeap<Candidate>,
+    best: BinaryHeap<MaxCandidate>,
+    prune_cands: Vec<(u32, f32)>,
+    unvisited: Vec<u32>,
+}
+
+impl BuildScratch {
+    fn new(n: usize, beam_width: usize, max_degree: usize) -> Self {
+        Self {
+            generation: 1,
+            visited_gens: vec![0u32; n],
+            candidates: BinaryHeap::with_capacity(beam_width * 2),
+            best: BinaryHeap::with_capacity(beam_width + 1),
+            prune_cands: Vec::with_capacity(beam_width * 2 + max_degree),
+            unvisited: Vec::with_capacity(max_degree * 2),
+        }
+    }
+
+    #[inline]
+    fn reset(&mut self) {
+        if self.generation == u32::MAX {
+            self.visited_gens.fill(0);
+            self.generation = 1;
+        } else {
+            self.generation += 1;
+        }
+        self.candidates.clear();
+        self.best.clear();
+        self.prune_cands.clear();
+    }
+
+    #[inline]
+    fn visit(&mut self, id: u32) -> bool {
+        let slot = &mut self.visited_gens[id as usize];
+        if *slot == self.generation {
+            false
+        } else {
+            *slot = self.generation;
+            true
+        }
+    }
+
+    #[inline]
+    fn is_visited(&self, id: u32) -> bool {
+        self.visited_gens[id as usize] == self.generation
     }
 }
 
@@ -84,10 +151,6 @@ impl VamanaGraph {
 
     /// Parse the `graph.bin` adjacency written by `DiskAnnIndex::save` for an
     /// index of `n` vectors.
-    ///
-    /// The file is untrusted input: every length, offset and node id is checked
-    /// before it is used, so a truncated or crafted file yields `Err` instead of
-    /// an out-of-bounds panic or an unbounded allocation.
     pub fn from_bytes(
         bytes: &[u8],
         n: usize,
@@ -100,14 +163,14 @@ impl VamanaGraph {
             offset
                 .checked_add(4)
                 .and_then(|end| bytes.get(offset..end))
-                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                .map(|b| u32::from_le_bytes(b.try_into().expect("4-byte slice")))
                 .ok_or_else(|| corrupt("truncated adjacency list"))
         };
         if bytes.len() < 16 {
             return Err(corrupt("shorter than its 16-byte header"));
         }
-        let medoid = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
-        let graph_n = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+        let medoid = u64::from_le_bytes(bytes[0..8].try_into().expect("8-byte slice"));
+        let graph_n = u64::from_le_bytes(bytes[8..16].try_into().expect("8-byte slice"));
         if graph_n != n as u64 {
             return Err(corrupt(&format!(
                 "node count {graph_n} does not match vector count {n}"
@@ -124,7 +187,6 @@ impl VamanaGraph {
         for _ in 0..n {
             let deg = read_u32(offset)? as usize;
             offset += 4;
-            // Bound the allocation by the bytes actually present.
             if deg > (bytes.len() - offset) / 4 {
                 return Err(corrupt("degree exceeds remaining file length"));
             }
@@ -161,8 +223,7 @@ impl VamanaGraph {
 
     /// Build the Vamana graph using a caller-provided random-number generator.
     ///
-    /// This is primarily useful for reproducible tests and benchmarks. Production
-    /// callers should normally use [`Self::build`], which seeds from system entropy.
+    /// Deterministic for a given seeded `rng` regardless of Rayon thread count.
     pub fn build_with_rng<R: Rng + ?Sized>(
         &mut self,
         vectors: &FlatVectors,
@@ -173,50 +234,279 @@ impl VamanaGraph {
             return Err(DiskAnnError::Empty);
         }
 
+        self.neighbors = (0..n).map(|_| Vec::new()).collect();
         self.medoid = self.find_medoid_parallel(vectors);
-        self.init_random_graph(n, rng);
+        if n == 1 || self.max_degree == 0 {
+            return Ok(());
+        }
 
-        let passes = if self.alpha > 1.0 { 2 } else { 1 };
-        for pass in 0..passes {
-            let alpha = if pass == 0 { 1.0 } else { self.alpha };
+        let mut non_medoid: Vec<u32> = (0..n as u32).filter(|&i| i != self.medoid).collect();
+        non_medoid.shuffle(rng);
 
-            let mut order: Vec<u32> = (0..n as u32).collect();
+        let slack_degree = ((self.max_degree * 13) / 10).max(self.max_degree + 4);
+        let pass1_alpha = if self.alpha > 1.0 { 1.0 } else { self.alpha };
+
+        // Bootstrap a small multi-directional seed graph containing `medoid` + the first
+        // random landmarks so subsequent parallel batches have long-range entry edges.
+        let seed_extra = (INITIAL_SEED_NODES - 1).min(non_medoid.len());
+        let mut seed_nodes = Vec::with_capacity(1 + seed_extra);
+        seed_nodes.push(self.medoid);
+        seed_nodes.extend_from_slice(&non_medoid[..seed_extra]);
+
+        let seed_adj: Vec<Vec<u32>> = seed_nodes
+            .par_iter()
+            .map(|&node| {
+                self.robust_prune_with_limit(
+                    vectors,
+                    node,
+                    &seed_nodes,
+                    pass1_alpha,
+                    self.max_degree,
+                )
+            })
+            .collect();
+        for (&node, adj) in seed_nodes.iter().zip(seed_adj) {
+            self.neighbors[node as usize] = adj;
+        }
+
+        // Pass 1: prefix-doubling parallel batched Vamana insertion.
+        let remaining = &non_medoid[seed_extra..];
+        let mut inserted = seed_nodes.len();
+        let mut cursor = 0usize;
+        let mut batch_cap = INITIAL_SEED_NODES;
+        let mut back_edges: Vec<(u32, u32)> = Vec::new();
+
+        while cursor < remaining.len() {
+            let max_step = (inserted / 2).max(INITIAL_SEED_NODES).min(MAX_BUILD_BATCH);
+            let step = batch_cap.min(max_step).min(remaining.len() - cursor);
+            let batch = &remaining[cursor..cursor + step];
+
+            self.process_batch(vectors, batch, pass1_alpha, slack_degree, &mut back_edges);
+
+            cursor += step;
+            inserted += step;
+            batch_cap = (batch_cap * 2).min(MAX_BUILD_BATCH);
+        }
+
+        // Pass 2: parallel α-robust refinement across the full graph.
+        if self.alpha > 1.0 {
+            let mut pass2_order: Vec<u32> = (0..n as u32).collect();
+            pass2_order.shuffle(rng);
+            for batch in pass2_order.chunks(MAX_BUILD_BATCH) {
+                self.process_batch(vectors, batch, self.alpha, slack_degree, &mut back_edges);
+            }
+        }
+
+        // Enforce strict `max_degree` bound on any node holding temporary slack edges.
+        let final_alpha = self.alpha;
+        let max_deg = self.max_degree;
+        let overflowed: Vec<(usize, Vec<u32>)> = self
+            .neighbors
+            .par_iter()
+            .enumerate()
+            .filter_map(|(idx, nbrs)| {
+                if nbrs.len() > max_deg {
+                    Some((
+                        idx,
+                        self.robust_prune_with_limit(
+                            vectors,
+                            idx as u32,
+                            nbrs,
+                            final_alpha,
+                            max_deg,
+                        ),
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (idx, pruned) in overflowed {
+            self.neighbors[idx] = pruned;
+        }
+
+        Ok(())
+    }
+
+    fn process_batch(
+        &mut self,
+        vectors: &FlatVectors,
+        batch: &[u32],
+        alpha: f32,
+        slack_degree: usize,
+        back_edges: &mut Vec<(u32, u32)>,
+    ) {
+        let n = vectors.len();
+        let beam = self.build_beam.max(self.max_degree);
+        let max_deg = self.max_degree;
+        let chunk_len = (batch.len() / (rayon::current_num_threads() * 4).max(1)).max(16);
+
+        // Phase 1: read-only parallel greedy search + forward α-robust prune.
+        let mut fwd_lists: Vec<Vec<u32>> = vec![Vec::new(); batch.len()];
+        batch
+            .par_chunks(chunk_len)
+            .zip(fwd_lists.par_chunks_mut(chunk_len))
+            .for_each(|(nodes, outs)| {
+                let mut scratch = BuildScratch::new(n, beam, max_deg);
+                for (&node, out_slot) in nodes.iter().zip(outs.iter_mut()) {
+                    self.greedy_search_build(vectors, node, beam, &mut scratch);
+                    let node_vec = vectors.get(node as usize);
+                    for &existing in &self.neighbors[node as usize] {
+                        if existing != node && !scratch.is_visited(existing) {
+                            scratch.visit(existing);
+                            let d = l2_squared(vectors.get(existing as usize), node_vec);
+                            scratch.prune_cands.push((existing, d));
+                        }
+                    }
+                    *out_slot = Self::robust_prune_scored(
+                        vectors,
+                        node,
+                        &mut scratch.prune_cands,
+                        alpha,
+                        max_deg,
+                    );
+                }
+            });
+
+        // Phase 2: install forward edges and group directed backward edges by target.
+        back_edges.clear();
+        back_edges.reserve(batch.len() * (max_deg / 2).max(1));
+        for (&node, pruned) in batch.iter().zip(fwd_lists) {
+            for &target in &pruned {
+                back_edges.push((target, node));
+            }
+            self.neighbors[node as usize] = pruned;
+        }
+
+        if back_edges.len() >= 16_384 {
+            back_edges.par_sort_unstable();
+        } else {
+            back_edges.sort_unstable();
+        }
+        back_edges.dedup();
+
+        // Phase 3: apply non-overflowing backward edges directly; prune overflows in parallel.
+        let mut overflows: Vec<(u32, usize, usize)> = Vec::new();
+        let mut i = 0usize;
+        while i < back_edges.len() {
+            let target = back_edges[i].0;
+            let start = i;
+            i += 1;
+            while i < back_edges.len() && back_edges[i].0 == target {
+                i += 1;
+            }
+            let end = i;
+            let adj = &mut self.neighbors[target as usize];
+            if adj.len() + (end - start) <= slack_degree {
+                for &(_, src) in &back_edges[start..end] {
+                    if src != target && !adj.contains(&src) {
+                        adj.push(src);
+                    }
+                }
+            } else {
+                overflows.push((target, start, end));
+            }
+        }
+
+        if !overflows.is_empty() {
+            let edges_ref: &[(u32, u32)] = back_edges;
+            let repruned: Vec<(u32, Vec<u32>)> = overflows
+                .into_par_iter()
+                .map(|(target, start, end)| {
+                    let existing = &self.neighbors[target as usize];
+                    let mut combined = Vec::with_capacity(existing.len() + (end - start));
+                    combined.extend_from_slice(existing);
+                    for &(_, src) in &edges_ref[start..end] {
+                        if src != target && !existing.contains(&src) {
+                            combined.push(src);
+                        }
+                    }
+                    let pruned =
+                        self.robust_prune_with_limit(vectors, target, &combined, alpha, max_deg);
+                    (target, pruned)
+                })
+                .collect();
+            for (target, pruned) in repruned {
+                self.neighbors[target as usize] = pruned;
+            }
+        }
+    }
+
+    fn greedy_search_build(
+        &self,
+        vectors: &FlatVectors,
+        target_node: u32,
+        beam_width: usize,
+        scratch: &mut BuildScratch,
+    ) {
+        scratch.reset();
+        let query = vectors.get(target_node as usize);
+
+        let start = self.medoid;
+        scratch.visit(start);
+        let start_dist = if start == target_node {
+            0.0
+        } else {
+            l2_squared(vectors.get(start as usize), query)
+        };
+        scratch.candidates.push(Candidate {
+            id: start,
+            distance: start_dist,
+        });
+        scratch.best.push(MaxCandidate {
+            id: start,
+            distance: start_dist,
+        });
+
+        while let Some(current) = scratch.candidates.pop() {
+            if scratch.best.len() >= beam_width
+                && scratch
+                    .best
+                    .peek()
+                    .is_some_and(|worst| current.distance > worst.distance)
             {
-                use rand::seq::SliceRandom;
-                order.shuffle(rng);
+                break;
+            }
+            if current.id != target_node {
+                scratch.prune_cands.push((current.id, current.distance));
             }
 
-            // Reusable visited set (O(1) clear per search)
-            let mut visited = VisitedSet::new(n);
+            scratch.unvisited.clear();
+            for &neighbor in &self.neighbors[current.id as usize] {
+                if scratch.visit(neighbor) {
+                    scratch.unvisited.push(neighbor);
+                }
+            }
 
-            for &node in &order {
-                let (candidates, _) = self.greedy_search_fast(
-                    vectors,
-                    vectors.get(node as usize),
-                    self.build_beam,
-                    &mut visited,
-                );
+            let unvisited_len = scratch.unvisited.len();
+            for idx in 0..unvisited_len {
+                if idx + 3 < unvisited_len {
+                    prefetch_vector(vectors.get(scratch.unvisited[idx + 3] as usize));
+                }
+                let neighbor = scratch.unvisited[idx];
+                let dist = if neighbor == target_node {
+                    0.0
+                } else {
+                    l2_squared(vectors.get(neighbor as usize), query)
+                };
 
-                let pruned = self.robust_prune(vectors, node, &candidates, alpha);
-                self.neighbors[node as usize] = pruned.clone();
-
-                for &neighbor in &pruned {
-                    let nid = neighbor as usize;
-                    if !self.neighbors[nid].contains(&node) {
-                        if self.neighbors[nid].len() < self.max_degree {
-                            self.neighbors[nid].push(node);
-                        } else {
-                            let mut combined: Vec<u32> = self.neighbors[nid].clone();
-                            combined.push(node);
-                            let repruned = self.robust_prune(vectors, neighbor, &combined, alpha);
-                            self.neighbors[nid] = repruned;
-                        }
+                let dominated = scratch.best.len() >= beam_width
+                    && scratch.best.peek().is_some_and(|w| dist >= w.distance);
+                if !dominated {
+                    scratch.candidates.push(Candidate {
+                        id: neighbor,
+                        distance: dist,
+                    });
+                    scratch.best.push(MaxCandidate {
+                        id: neighbor,
+                        distance: dist,
+                    });
+                    if scratch.best.len() > beam_width {
+                        scratch.best.pop();
                     }
                 }
             }
         }
-
-        Ok(())
     }
 
     /// Greedy beam search with reusable VisitedSet (zero-alloc per query)
@@ -229,8 +519,8 @@ impl VamanaGraph {
     ) -> (Vec<u32>, usize) {
         visited.prepare(vectors.len());
 
-        let mut candidates = BinaryHeap::<Candidate>::new();
-        let mut best = BinaryHeap::<MaxCandidate>::new();
+        let mut candidates = BinaryHeap::<Candidate>::with_capacity(beam_width * 2);
+        let mut best = BinaryHeap::<MaxCandidate>::with_capacity(beam_width + 1);
 
         let start = self.medoid;
         let start_dist = l2_squared(vectors.get(start as usize), query);
@@ -247,15 +537,19 @@ impl VamanaGraph {
         let mut visit_count = 1usize;
 
         while let Some(current) = candidates.pop() {
-            if best.len() >= beam_width {
-                if let Some(worst) = best.peek() {
-                    if current.distance > worst.distance {
-                        break;
-                    }
-                }
+            if best.len() >= beam_width
+                && best
+                    .peek()
+                    .is_some_and(|worst| current.distance > worst.distance)
+            {
+                break;
             }
 
-            for &neighbor in &self.neighbors[current.id as usize] {
+            let nbrs = &self.neighbors[current.id as usize];
+            for (idx, &neighbor) in nbrs.iter().enumerate() {
+                if idx + 2 < nbrs.len() {
+                    prefetch_vector(vectors.get(nbrs[idx + 2] as usize));
+                }
                 if visited.contains(neighbor) {
                     continue;
                 }
@@ -263,9 +557,8 @@ impl VamanaGraph {
                 visit_count += 1;
 
                 let dist = l2_squared(vectors.get(neighbor as usize), query);
-
                 let dominated =
-                    best.len() >= beam_width && best.peek().map_or(false, |w| dist >= w.distance);
+                    best.len() >= beam_width && best.peek().is_some_and(|w| dist >= w.distance);
 
                 if !dominated {
                     candidates.push(Candidate {
@@ -284,7 +577,103 @@ impl VamanaGraph {
         }
 
         let mut result: Vec<(u32, f32)> = best.into_iter().map(|c| (c.id, c.distance)).collect();
-        result.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
+        result.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let ids: Vec<u32> = result.into_iter().map(|(id, _)| id).collect();
+
+        (ids, visit_count)
+    }
+
+    /// Greedy beam search driven strictly by compressed in-RAM PQ codes (`n * pq_m` bytes),
+    /// avoiding full-vector slab / mmap reads during graph traversal.
+    pub(crate) fn greedy_search_pq(
+        &self,
+        pq_codes: &[u8],
+        pq_m: usize,
+        pq_table: &[f32],
+        beam_width: usize,
+        visited: &mut VisitedSet,
+    ) -> (Vec<u32>, usize) {
+        self.greedy_search_codes(
+            pq_codes,
+            pq_m,
+            |codes| pq_asymmetric_distance(codes, pq_table, 256),
+            beam_width,
+            visited,
+        )
+    }
+
+    /// Greedy beam search over flat per-vector codes (`n * stride` bytes), scoring each visited
+    /// node with `dist(code)`. The closure is monomorphised per caller, so PQ and RaBitQ share
+    /// one traversal without dynamic dispatch in the hot loop.
+    pub(crate) fn greedy_search_codes<F: Fn(&[u8]) -> f32>(
+        &self,
+        codes_flat: &[u8],
+        stride: usize,
+        dist: F,
+        beam_width: usize,
+        visited: &mut VisitedSet,
+    ) -> (Vec<u32>, usize) {
+        let n = self.neighbors.len();
+        visited.prepare(n);
+
+        let mut candidates = BinaryHeap::<Candidate>::with_capacity(beam_width * 2);
+        let mut best = BinaryHeap::<MaxCandidate>::with_capacity(beam_width + 1);
+
+        let start = self.medoid;
+        let start_codes = &codes_flat[start as usize * stride..(start as usize + 1) * stride];
+        let start_dist = dist(start_codes);
+        candidates.push(Candidate {
+            id: start,
+            distance: start_dist,
+        });
+        best.push(MaxCandidate {
+            id: start,
+            distance: start_dist,
+        });
+        visited.insert(start);
+
+        let mut visit_count = 1usize;
+
+        while let Some(current) = candidates.pop() {
+            if best.len() >= beam_width
+                && best
+                    .peek()
+                    .is_some_and(|worst| current.distance > worst.distance)
+            {
+                break;
+            }
+
+            for &neighbor in &self.neighbors[current.id as usize] {
+                if visited.contains(neighbor) {
+                    continue;
+                }
+                visited.insert(neighbor);
+                visit_count += 1;
+
+                let codes =
+                    &codes_flat[neighbor as usize * stride..(neighbor as usize + 1) * stride];
+                let d = dist(codes);
+
+                let dominated =
+                    best.len() >= beam_width && best.peek().is_some_and(|w| d >= w.distance);
+                if !dominated {
+                    candidates.push(Candidate {
+                        id: neighbor,
+                        distance: d,
+                    });
+                    best.push(MaxCandidate {
+                        id: neighbor,
+                        distance: d,
+                    });
+                    if best.len() > beam_width {
+                        best.pop();
+                    }
+                }
+            }
+        }
+
+        let mut result: Vec<(u32, f32)> = best.into_iter().map(|c| (c.id, c.distance)).collect();
+        result.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
         let ids: Vec<u32> = result.into_iter().map(|(id, _)| id).collect();
 
         (ids, visit_count)
@@ -308,44 +697,104 @@ impl VamanaGraph {
         candidates: &[u32],
         alpha: f32,
     ) -> Vec<u32> {
-        if candidates.is_empty() {
+        self.robust_prune_with_limit(vectors, node, candidates, alpha, self.max_degree)
+    }
+
+    fn robust_prune_with_limit(
+        &self,
+        vectors: &FlatVectors,
+        node: u32,
+        candidates: &[u32],
+        alpha: f32,
+        limit: usize,
+    ) -> Vec<u32> {
+        if candidates.is_empty() || limit == 0 {
             return Vec::new();
         }
 
         let node_vec = vectors.get(node as usize);
-        let mut sorted: Vec<(u32, f32)> = candidates
+        let mut scored: Vec<(u32, f32)> = candidates
             .iter()
             .filter(|&&c| c != node)
             .map(|&c| (c, l2_squared(vectors.get(c as usize), node_vec)))
             .collect();
-        sorted.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
+        Self::robust_prune_scored(vectors, node, &mut scored, alpha, limit)
+    }
 
-        // `max_degree` can come from a loaded config.json; never pre-allocate
-        // more than the candidates that could actually be selected.
-        let mut result = Vec::with_capacity(self.max_degree.min(sorted.len()));
-        for (cand_id, cand_dist) in &sorted {
-            if result.len() >= self.max_degree {
+    fn robust_prune_scored(
+        vectors: &FlatVectors,
+        node: u32,
+        scored: &mut [(u32, f32)],
+        alpha: f32,
+        limit: usize,
+    ) -> Vec<u32> {
+        if scored.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+
+        scored.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+
+        // Deduplicate in-place and strip self-loops while preserving distance order.
+        let mut unique_len = 0usize;
+        let mut prev_id = u32::MAX;
+        for i in 0..scored.len() {
+            let (cid, cdist) = scored[i];
+            if cid == node || cid == prev_id {
+                continue;
+            }
+            prev_id = cid;
+            scored[unique_len] = (cid, cdist);
+            unique_len += 1;
+        }
+        let pool = &scored[..unique_len];
+        if pool.is_empty() {
+            return Vec::new();
+        }
+
+        // DiskANN two-sweep `occlude_list` schedule (`cur_alpha = 1.0`, then `* 1.2` up to
+        // `alpha`): the `1.0` pass preserves long-range inter-cluster highway edges across
+        // uncovered directions before the `alpha` pass fills remaining slots with local edges.
+        let mut occlude_factor = vec![0.0f32; pool.len()];
+        let mut result = Vec::with_capacity(limit.min(pool.len()));
+        let mut cur_alpha = 1.0f32;
+
+        while cur_alpha <= alpha + 1e-5 && result.len() < limit {
+            for i in 0..pool.len() {
+                if result.len() >= limit {
+                    break;
+                }
+                if occlude_factor[i] >= cur_alpha {
+                    continue;
+                }
+                occlude_factor[i] = f32::INFINITY;
+                let cand_id = pool[i].0;
+                result.push(cand_id);
+                let cand_vec = vectors.get(cand_id as usize);
+
+                for j in (i + 1)..pool.len() {
+                    if occlude_factor[j] >= alpha {
+                        continue;
+                    }
+                    let djk = l2_squared(cand_vec, vectors.get(pool[j].0 as usize));
+                    if djk <= 0.0 {
+                        occlude_factor[j] = f32::INFINITY;
+                    } else {
+                        let ratio = pool[j].1 / djk;
+                        if ratio > occlude_factor[j] {
+                            occlude_factor[j] = ratio;
+                        }
+                    }
+                }
+            }
+            if alpha <= 1.0 {
                 break;
             }
-            let dominated = result.iter().any(|&selected: &u32| {
-                let inter_dist = l2_squared(
-                    vectors.get(selected as usize),
-                    vectors.get(*cand_id as usize),
-                );
-                alpha * inter_dist <= *cand_dist
-            });
-            if !dominated {
-                result.push(*cand_id);
-            }
+            cur_alpha *= 1.2;
         }
         result
     }
 
     /// Remove a deleted node and locally repair each of its live in-neighbors.
-    ///
-    /// This index deliberately does not maintain reverse adjacency. Finding the
-    /// in-neighbors therefore performs a bounded scan of the graph and costs
-    /// O(n * degree) per deletion. Tombstoned sources and candidates are skipped.
     pub(crate) fn repair_deleted(
         &mut self,
         vectors: &FlatVectors,
@@ -402,47 +851,48 @@ impl VamanaGraph {
         self.neighbors[deleted_idx].clear();
     }
 
-    /// Parallel medoid finding using rayon
+    /// Single-pass parallel medoid finding using Rayon row chunks.
     fn find_medoid_parallel(&self, vectors: &FlatVectors) -> u32 {
         let n = vectors.len();
         let dim = vectors.dim;
+        if n == 0 || dim == 0 {
+            return 0;
+        }
 
-        // Compute centroid in parallel
-        let centroid: Vec<f32> = (0..dim)
+        let chunk = 4096usize;
+        let num_chunks = n.div_ceil(chunk);
+        let sum: Vec<f64> = (0..num_chunks)
             .into_par_iter()
-            .map(|d| {
-                let mut sum = 0.0f32;
-                for i in 0..n {
-                    sum += vectors.get(i)[d];
+            .map(|c| {
+                let lo = c * chunk;
+                let hi = ((c + 1) * chunk).min(n);
+                let mut acc = vec![0.0f64; dim];
+                for i in lo..hi {
+                    let row = vectors.get(i);
+                    for (dst, &val) in acc.iter_mut().zip(row) {
+                        *dst += f64::from(val);
+                    }
                 }
-                sum / n as f32
+                acc
             })
-            .collect();
+            .reduce(
+                || vec![0.0f64; dim],
+                |mut a, b| {
+                    for (x, y) in a.iter_mut().zip(b) {
+                        *x += y;
+                    }
+                    a
+                },
+            );
 
-        // Find closest point to centroid in parallel
+        let inv_n = 1.0 / n as f64;
+        let centroid: Vec<f32> = sum.into_iter().map(|s| (s * inv_n) as f32).collect();
+
         (0..n as u32)
             .into_par_iter()
             .map(|i| (i, l2_squared(vectors.get(i as usize), &centroid)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, _)| id)
-            .unwrap_or(0)
-    }
-
-    fn init_random_graph<R: Rng + ?Sized>(&mut self, n: usize, rng: &mut R) {
-        let degree = self.max_degree.min(n - 1);
-
-        for i in 0..n {
-            let mut neighbors = Vec::with_capacity(degree);
-            let mut attempts = 0;
-            while neighbors.len() < degree && attempts < degree * 3 {
-                let j = rng.gen_range(0..n) as u32;
-                if j != i as u32 && !neighbors.contains(&j) {
-                    neighbors.push(j);
-                }
-                attempts += 1;
-            }
-            self.neighbors[i] = neighbors;
-        }
+            .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
+            .map_or(0, |(id, _)| id)
     }
 }
 
@@ -452,7 +902,7 @@ mod tests {
 
     fn random_flat(n: usize, dim: usize) -> FlatVectors {
         use rand::prelude::*;
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0x5A11_A4A);
         let mut fv = FlatVectors::with_capacity(dim, n);
         for _ in 0..n {
             let v: Vec<f32> = (0..dim).map(|_| rng.gen()).collect();
@@ -481,5 +931,19 @@ mod tests {
         for neighbors in &graph.neighbors {
             assert!(neighbors.len() <= 8);
         }
+    }
+
+    #[test]
+    fn test_vamana_seeded_determinism() {
+        use rand::SeedableRng;
+        let vectors = random_flat(250, 16);
+        let mut g1 = VamanaGraph::new(250, 16, 32, 1.2);
+        let mut g2 = VamanaGraph::new(250, 16, 32, 1.2);
+        g1.build_with_rng(&vectors, &mut rand::rngs::StdRng::seed_from_u64(99))
+            .unwrap();
+        g2.build_with_rng(&vectors, &mut rand::rngs::StdRng::seed_from_u64(99))
+            .unwrap();
+        assert_eq!(g1.medoid, g2.medoid);
+        assert_eq!(g1.neighbors, g2.neighbors);
     }
 }

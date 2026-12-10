@@ -138,6 +138,22 @@ impl FlatVectors {
         }
     }
 
+    /// Append `n` contiguous `dim`-wide vectors in a single copy.
+    pub(crate) fn extend_flat(&mut self, flat: &[f32], n: usize) {
+        debug_assert_eq!(flat.len(), n * self.dim);
+        match &mut self.storage {
+            VectorStorage::Owned(data) => {
+                data.extend_from_slice(flat);
+                self.count += n;
+            }
+            VectorStorage::Mmap { .. } => {
+                panic!(
+                    "FlatVectors::extend_flat called on mmap-backed (read-through) storage — callers must check is_mmap_backed() first"
+                );
+            }
+        }
+    }
+
     #[inline]
     pub fn get(&self, idx: usize) -> &[f32] {
         match &self.storage {
@@ -204,12 +220,118 @@ pub fn l2_squared(a: &[f32], b: &[f32]) -> f32 {
         simd_l2_squared(a, b)
     }
 
+    #[cfg(all(target_arch = "aarch64", not(feature = "simd")))]
+    {
+        neon_l2_squared(a, b)
+    }
+
     #[cfg(any(
         all(target_arch = "wasm32", not(target_feature = "simd128")),
-        all(not(target_arch = "wasm32"), not(feature = "simd"))
+        all(
+            not(target_arch = "wasm32"),
+            not(target_arch = "aarch64"),
+            not(feature = "simd")
+        )
     ))]
     {
         scalar_l2_squared(a, b)
+    }
+}
+
+/// Hint the CPU to prefetch a vector slice into cache ahead of a distance call.
+#[inline(always)]
+pub(crate) fn prefetch_vector(v: &[f32]) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: `prfm pldl1keep` is a non-faulting ARMv8.0-A cache-prefetch hint
+        // with no memory writes, register clobbers, or flag modifications.
+        unsafe {
+            let p0 = v.as_ptr();
+            core::arch::asm!(
+                "prfm pldl1keep, [{p}]",
+                p = in(reg) p0,
+                options(nostack, preserves_flags, readonly)
+            );
+            if v.len() > 32 {
+                let p1 = p0.add(32);
+                core::arch::asm!(
+                    "prfm pldl1keep, [{p}]",
+                    p = in(reg) p1,
+                    options(nostack, preserves_flags, readonly)
+                );
+            }
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SAFETY: `_mm_prefetch` is a non-faulting cache hint on x86_64;
+        // `v.as_ptr()` comes from a valid slice reference.
+        unsafe {
+            core::arch::x86_64::_mm_prefetch(
+                v.as_ptr().cast::<i8>(),
+                core::arch::x86_64::_MM_HINT_T0,
+            );
+            if v.len() > 16 {
+                core::arch::x86_64::_mm_prefetch(
+                    v.as_ptr().add(16).cast::<i8>(),
+                    core::arch::x86_64::_MM_HINT_T0,
+                );
+            }
+        }
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    {
+        let _ = v;
+    }
+}
+
+/// Baseline ARMv8.0-A NEON L2² with four independent `float32x4_t` accumulators
+/// (16 floats/iter) to hide FMA pipeline latency without post-v8.0 ISA extensions.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+pub fn neon_l2_squared(a: &[f32], b: &[f32]) -> f32 {
+    use core::arch::aarch64::*;
+
+    assert_eq!(a.len(), b.len(), "distance vectors must have equal lengths");
+    let len = a.len();
+    let ap = a.as_ptr();
+    let bp = b.as_ptr();
+    let mut i = 0usize;
+
+    // SAFETY: NEON is mandatory on all `aarch64` targets, and every `ap.add(...)`
+    // / `bp.add(...)` read below is guarded by explicit `i + width <= len` checks
+    // against two slices of equal length `len`.
+    unsafe {
+        let mut acc0 = vdupq_n_f32(0.0);
+        let mut acc1 = vdupq_n_f32(0.0);
+        let mut acc2 = vdupq_n_f32(0.0);
+        let mut acc3 = vdupq_n_f32(0.0);
+
+        while i + 16 <= len {
+            let d0 = vsubq_f32(vld1q_f32(ap.add(i)), vld1q_f32(bp.add(i)));
+            let d1 = vsubq_f32(vld1q_f32(ap.add(i + 4)), vld1q_f32(bp.add(i + 4)));
+            let d2 = vsubq_f32(vld1q_f32(ap.add(i + 8)), vld1q_f32(bp.add(i + 8)));
+            let d3 = vsubq_f32(vld1q_f32(ap.add(i + 12)), vld1q_f32(bp.add(i + 12)));
+            acc0 = vfmaq_f32(acc0, d0, d0);
+            acc1 = vfmaq_f32(acc1, d1, d1);
+            acc2 = vfmaq_f32(acc2, d2, d2);
+            acc3 = vfmaq_f32(acc3, d3, d3);
+            i += 16;
+        }
+        while i + 4 <= len {
+            let d = vsubq_f32(vld1q_f32(ap.add(i)), vld1q_f32(bp.add(i)));
+            acc0 = vfmaq_f32(acc0, d, d);
+            i += 4;
+        }
+
+        let sum_vec = vaddq_f32(vaddq_f32(acc0, acc1), vaddq_f32(acc2, acc3));
+        let mut sum = vaddvq_f32(sum_vec);
+        while i < len {
+            let d = *ap.add(i) - *bp.add(i);
+            sum += d * d;
+            i += 1;
+        }
+        sum
     }
 }
 
@@ -410,10 +532,38 @@ pub fn wasm_simd128_inner_product(a: &[f32], b: &[f32]) -> f32 {
 /// PQ asymmetric distance from precomputed lookup table
 #[inline]
 pub fn pq_asymmetric_distance(codes: &[u8], table: &[f32], k: usize) -> f32 {
-    // table is flat: table[subspace * 256 + code]
+    // Fast path for standard 256-centroid PQ codebooks: any `u8` index is `< 256`,
+    // so a single up-front table length check makes 4-way unrolled unchecked reads sound.
+    if k == 256 && table.len() >= codes.len() * 256 {
+        let mut d0 = 0.0f32;
+        let mut d1 = 0.0f32;
+        let mut d2 = 0.0f32;
+        let mut d3 = 0.0f32;
+        let mut i = 0usize;
+        let m = codes.len();
+        while i + 4 <= m {
+            // SAFETY: `table.len() >= m * 256`, `i + 3 < m`, and every `codes[..]` is a
+            // `u8` in `0..=255`, so `(i + off) * 256 + code <= (m - 1) * 256 + 255 < m * 256`.
+            unsafe {
+                d0 += *table.get_unchecked(i * 256 + codes[i] as usize);
+                d1 += *table.get_unchecked((i + 1) * 256 + codes[i + 1] as usize);
+                d2 += *table.get_unchecked((i + 2) * 256 + codes[i + 2] as usize);
+                d3 += *table.get_unchecked((i + 3) * 256 + codes[i + 3] as usize);
+            }
+            i += 4;
+        }
+        let mut dist = (d0 + d1) + (d2 + d3);
+        while i < m {
+            // SAFETY: `i < m` and `codes[i] as usize < 256`, so `i * 256 + code < table.len()`.
+            dist += unsafe { *table.get_unchecked(i * 256 + codes[i] as usize) };
+            i += 1;
+        }
+        return dist;
+    }
+
     let mut dist = 0.0f32;
     for (i, &code) in codes.iter().enumerate() {
-        dist += unsafe { *table.get_unchecked(i * k + code as usize) };
+        dist += table[i * k + code as usize];
     }
     dist
 }
@@ -426,6 +576,8 @@ pub fn pq_asymmetric_distance(codes: &[u8], table: &[f32], k: usize) -> f32 {
 pub struct VisitedSet {
     generation: u64,
     gens: Vec<u64>,
+    /// Reusable per-query PQ asymmetric distance lookup table (empty when PQ is off).
+    pub(crate) pq_table: Vec<f32>,
 }
 
 impl VisitedSet {
@@ -433,6 +585,7 @@ impl VisitedSet {
         Self {
             generation: 1,
             gens: vec![0u64; n],
+            pq_table: Vec::new(),
         }
     }
 
