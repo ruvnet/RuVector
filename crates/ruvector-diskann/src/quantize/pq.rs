@@ -98,7 +98,14 @@ impl ProductQuantizer {
     }
 
     /// Train PQ centroids directly over contiguous [`FlatVectors`] without cloning the full slab.
-    pub(crate) fn train_flat(&mut self, vectors: &FlatVectors, iterations: usize) -> Result<()> {
+    ///
+    /// `seed` fixes the training sample and k-means++ initialisation; `None` draws from OS entropy.
+    pub(crate) fn train_flat(
+        &mut self,
+        vectors: &FlatVectors,
+        iterations: usize,
+        seed: Option<u64>,
+    ) -> Result<()> {
         let n = vectors.len();
         if n == 0 {
             return Err(DiskAnnError::Empty);
@@ -110,7 +117,10 @@ impl ProductQuantizer {
             });
         }
 
-        let mut rng = rand::thread_rng();
+        let mut rng = match seed {
+            Some(seed) => StdRng::seed_from_u64(seed),
+            None => StdRng::from_entropy(),
+        };
         let sample_indices = sample_training_indices(n, &mut rng);
         let base_seed = rng.next_u64();
         let dsub = self.dsub;

@@ -593,6 +593,26 @@ impl VamanaGraph {
         beam_width: usize,
         visited: &mut VisitedSet,
     ) -> (Vec<u32>, usize) {
+        self.greedy_search_codes(
+            pq_codes,
+            pq_m,
+            |codes| pq_asymmetric_distance(codes, pq_table, 256),
+            beam_width,
+            visited,
+        )
+    }
+
+    /// Greedy beam search over flat per-vector codes (`n * stride` bytes), scoring each visited
+    /// node with `dist(code)`. The closure is monomorphised per caller, so PQ and RaBitQ share
+    /// one traversal without dynamic dispatch in the hot loop.
+    pub(crate) fn greedy_search_codes<F: Fn(&[u8]) -> f32>(
+        &self,
+        codes_flat: &[u8],
+        stride: usize,
+        dist: F,
+        beam_width: usize,
+        visited: &mut VisitedSet,
+    ) -> (Vec<u32>, usize) {
         let n = self.neighbors.len();
         visited.prepare(n);
 
@@ -600,8 +620,8 @@ impl VamanaGraph {
         let mut best = BinaryHeap::<MaxCandidate>::with_capacity(beam_width + 1);
 
         let start = self.medoid;
-        let start_codes = &pq_codes[start as usize * pq_m..(start as usize + 1) * pq_m];
-        let start_dist = pq_asymmetric_distance(start_codes, pq_table, 256);
+        let start_codes = &codes_flat[start as usize * stride..(start as usize + 1) * stride];
+        let start_dist = dist(start_codes);
         candidates.push(Candidate {
             id: start,
             distance: start_dist,
@@ -630,19 +650,20 @@ impl VamanaGraph {
                 visited.insert(neighbor);
                 visit_count += 1;
 
-                let codes = &pq_codes[neighbor as usize * pq_m..(neighbor as usize + 1) * pq_m];
-                let dist = pq_asymmetric_distance(codes, pq_table, 256);
+                let codes =
+                    &codes_flat[neighbor as usize * stride..(neighbor as usize + 1) * stride];
+                let d = dist(codes);
 
                 let dominated =
-                    best.len() >= beam_width && best.peek().is_some_and(|w| dist >= w.distance);
+                    best.len() >= beam_width && best.peek().is_some_and(|w| d >= w.distance);
                 if !dominated {
                     candidates.push(Candidate {
                         id: neighbor,
-                        distance: dist,
+                        distance: d,
                     });
                     best.push(MaxCandidate {
                         id: neighbor,
-                        distance: dist,
+                        distance: d,
                     });
                     if best.len() > beam_width {
                         best.pop();

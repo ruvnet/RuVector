@@ -9,6 +9,8 @@ use crate::error::{DiskAnnError, Result};
 use crate::graph::VamanaGraph;
 use crate::pq::ProductQuantizer;
 use memmap2::MmapOptions;
+use rand::rngs::StdRng;
+use rand::SeedableRng;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -80,6 +82,8 @@ pub struct DiskAnnIndex {
     pq: Option<ProductQuantizer>,
     /// Contiguous PQ codes for all vectors (`n * m` bytes; empty when PQ is disabled)
     pq_codes: Vec<u8>,
+    /// Fixed seed for graph construction and PQ training; `None` draws from OS entropy.
+    seed: Option<u64>,
     /// Whether index has been built
     built: bool,
     /// Small pool of reusable visited sets for shared-reference searches.
@@ -100,9 +104,21 @@ impl DiskAnnIndex {
             graph: None,
             pq: None,
             pq_codes: Vec::new(),
+            seed: None,
             built: false,
             visited_pool: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Fix the seed used by [`build`](Self::build) for graph construction and PQ training.
+    ///
+    /// With a seed, two builds over the same vectors and config produce identical graphs and
+    /// codes, regardless of Rayon thread count. Without one (the default) each build draws
+    /// fresh entropy, so graphs differ run to run.
+    #[must_use]
+    pub fn with_seed(mut self, seed: u64) -> Self {
+        self.seed = Some(seed);
+        self
     }
 
     /// Insert a vector with a string ID
@@ -193,7 +209,7 @@ impl DiskAnnIndex {
         // Train PQ if configured
         if self.config.pq_subspaces > 0 {
             let mut pq = ProductQuantizer::new(self.config.dim, self.config.pq_subspaces)?;
-            pq.train_flat(&self.vectors, self.config.pq_iterations)?;
+            pq.train_flat(&self.vectors, self.config.pq_iterations, self.seed)?;
             self.pq_codes = pq.encode_flat(&self.vectors)?;
             self.pq = Some(pq);
         } else {
@@ -208,7 +224,10 @@ impl DiskAnnIndex {
             self.config.build_beam,
             self.config.alpha,
         );
-        graph.build(&self.vectors)?;
+        match self.seed {
+            Some(seed) => graph.build_with_rng(&self.vectors, &mut StdRng::seed_from_u64(seed))?,
+            None => graph.build(&self.vectors)?,
+        }
         if self.deleted_count > 0 {
             for deleted in 0..n {
                 if self.is_tombstoned(deleted) {
@@ -749,6 +768,7 @@ impl DiskAnnIndex {
             graph,
             pq,
             pq_codes,
+            seed: None,
             built,
             visited_pool: Mutex::new(vec![VisitedSet::new(n)]),
         })
@@ -1542,6 +1562,40 @@ mod tests {
         assert!(
             search_us < 10_000,
             "Search took {search_us}µs, expected <10ms"
+        );
+    }
+
+    #[test]
+    fn seeded_builds_are_identical() {
+        let build = |seed: Option<u64>| {
+            let mut idx = DiskAnnIndex::new(DiskAnnConfig {
+                dim: 16,
+                max_degree: 16,
+                build_beam: 32,
+                search_beam: 32,
+                pq_subspaces: 4,
+                ..DiskAnnConfig::default()
+            });
+            if let Some(s) = seed {
+                idx = idx.with_seed(s);
+            }
+            let mut rng = StdRng::seed_from_u64(5);
+            for i in 0..1500 {
+                use rand::Rng;
+                let v: Vec<f32> = (0..16).map(|_| rng.gen::<f32>()).collect();
+                idx.insert(format!("v{i}"), v).unwrap();
+            }
+            idx.build().unwrap();
+            (
+                idx.graph.as_ref().unwrap().neighbors.clone(),
+                idx.pq_codes.clone(),
+            )
+        };
+        assert_eq!(build(Some(42)), build(Some(42)));
+        assert_ne!(
+            build(None).0,
+            build(None).0,
+            "unseeded builds should differ"
         );
     }
 }

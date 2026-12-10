@@ -210,8 +210,48 @@ impl Quantizer for RabitqQuantizer {
 
     #[inline]
     fn distance(&self, query: &Self::Query, code: &[u8]) -> f32 {
-        let bc = self.decode_code(code);
-        bc.estimated_sq_distance(&query.code)
+        self.symmetric_sq_distance(query, code)
+    }
+}
+
+impl RabitqQuantizer {
+    /// Rebuild a trained quantizer from its `(dim, seed)` pair. The rotation is data-independent,
+    /// so this reproduces the encoder that produced codes persisted with the same pair.
+    pub(crate) fn restore(dim: usize, seed: u64) -> Self {
+        let mut q = Self::new(dim, seed);
+        q.trained = true;
+        q
+    }
+
+    /// Same estimate as `BinaryCode::estimated_sq_distance`, read straight from the stored bytes:
+    /// no per-call `Vec<u64>` decode, so it is safe inside the graph-traversal hot loop.
+    #[inline]
+    pub(crate) fn symmetric_sq_distance(&self, query: &RabitqQuery, code: &[u8]) -> f32 {
+        use std::f32::consts::PI;
+        debug_assert_eq!(code.len(), self.code_bytes_total);
+        let mut agree: u32 = 0;
+        for (i, qw) in query.code.words.iter().enumerate() {
+            let s = i * 8;
+            let w = u64::from_le_bytes(code[s..s + 8].try_into().expect("exact 8 bytes"));
+            let mut x = !(w ^ qw);
+            if i + 1 == self.n_words {
+                // Padding bits in the last word were never written; mask them off (MSB-first).
+                let valid = self.dim - 64 * (self.n_words - 1);
+                if valid < 64 {
+                    x &= !0u64 << (64 - valid);
+                }
+            }
+            agree += x.count_ones();
+        }
+        let norm_off = self.n_words * 8;
+        let norm = f32::from_le_bytes(
+            code[norm_off..norm_off + 4]
+                .try_into()
+                .expect("exact 4 bytes"),
+        );
+        let est_cos = (PI * (1.0 - agree as f32 / self.dim as f32)).cos();
+        let q_norm = query.code.norm;
+        q_norm * q_norm + norm * norm - 2.0 * norm * q_norm * est_cos
     }
 }
 
@@ -288,5 +328,24 @@ mod tests {
         let bad = vec![0.0f32; dim + 1];
         assert!(q.encode(&bad).is_err());
         assert!(q.prepare_query(&bad).is_err());
+    }
+
+    #[test]
+    fn zero_alloc_distance_matches_decoded_estimate() {
+        for dim in [37usize, 64, 128, 200] {
+            let vecs = random_unit_vectors(20, dim, 3);
+            let mut q = RabitqQuantizer::new(dim, 9);
+            q.train(&vecs, 0).unwrap();
+            let codes: Vec<Vec<u8>> = vecs.iter().map(|v| q.encode(v).unwrap()).collect();
+            let prep = q.prepare_query(&vecs[0]).unwrap();
+            for c in &codes {
+                let want = q.decode_code(c).estimated_sq_distance(&prep.code);
+                let got = q.symmetric_sq_distance(&prep, c);
+                assert!(
+                    (want - got).abs() <= 1e-4 * want.abs().max(1.0),
+                    "dim {dim}: {want} vs {got}"
+                );
+            }
+        }
     }
 }
