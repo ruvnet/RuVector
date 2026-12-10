@@ -10458,6 +10458,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruvector-quantile-sketch"
+version = "0.1.0"
+dependencies = [
+ "criterion 0.5.1",
+ "proptest",
+ "serde_json",
+]
+
+[[package]]
 name = "ruvector-query-cache"
 version = "2.3.0"
 dependencies = [

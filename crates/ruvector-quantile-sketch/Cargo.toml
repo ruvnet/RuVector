@@ -1,0 +1,26 @@
+[package]
+name = "ruvector-quantile-sketch"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+description = "Fixed-size mergeable log-bucket quantile sketch and time-windowed summaries: no_std, no dependencies"
+authors = ["Ruvector Team"]
+license = "MIT"
+repository = "https://github.com/ruvnet/ruvector"
+keywords = ["quantile", "sketch", "histogram", "telemetry", "ruvector"]
+categories = ["algorithms", "data-structures", "no-std"]
+readme = "README.md"
+
+[dependencies]
+
+[dev-dependencies]
+criterion = { workspace = true }
+proptest = { workspace = true }
+serde_json = { workspace = true }
+
+[[bench]]
+name = "sketch"
+harness = false
+
+[lints]
+workspace = true
