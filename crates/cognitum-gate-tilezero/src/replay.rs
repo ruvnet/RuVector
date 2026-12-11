@@ -283,6 +283,7 @@ mod tests {
                 previous_receipt_hash: [0u8; 32],
                 merkle_root: [0u8; 32],
             },
+            reasons: vec![],
         }
     }
 

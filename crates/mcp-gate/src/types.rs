@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 // Re-export types from cognitum-gate-tilezero
 pub use cognitum_gate_tilezero::{
-    ActionContext, ActionMetadata, ActionTarget, EscalationInfo, GateDecision, GateThresholds,
-    PermitToken, WitnessReceipt,
+    ActionContext, ActionMetadata, ActionTarget, DecisionReason, EscalationInfo, GateDecision,
+    GateThresholds, PermitToken, WitnessReceipt,
 };
 
 /// Request to permit an action
@@ -24,6 +24,11 @@ pub struct PermitActionRequest {
     /// Additional context
     #[serde(default)]
     pub context: ContextInfo,
+    /// Why the caller expects this decision, e.g. the hazard checks that
+    /// fired while computing the evidence. Recorded in the receipt and
+    /// echoed in the response; does not change the decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<DecisionReason>,
 }
 
 /// Target information for an action
@@ -105,6 +110,9 @@ pub struct PermitResponse {
     pub witness: WitnessInfo,
     /// Receipt sequence number
     pub receipt_sequence: u64,
+    /// Caller-supplied reasons, as recorded in the receipt
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<DecisionReason>,
 }
 
 /// Defer response details
@@ -120,6 +128,9 @@ pub struct DeferResponse {
     pub witness: WitnessInfo,
     /// Receipt sequence number
     pub receipt_sequence: u64,
+    /// Caller-supplied reasons, as recorded in the receipt
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<DecisionReason>,
 }
 
 /// Deny response details
@@ -133,6 +144,9 @@ pub struct DenyResponse {
     pub witness: WitnessInfo,
     /// Receipt sequence number
     pub receipt_sequence: u64,
+    /// Caller-supplied reasons, as recorded in the receipt
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<DecisionReason>,
 }
 
 /// Witness information in responses
@@ -201,6 +215,9 @@ pub struct GetReceiptResponse {
     pub previous_hash: String,
     /// Hash of this receipt
     pub receipt_hash: String,
+    /// Caller-supplied reasons, as recorded in the receipt
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<DecisionReason>,
 }
 
 /// Request to replay a decision
@@ -371,11 +388,35 @@ mod tests {
                 },
             },
             receipt_sequence: 1847392,
+            reasons: vec![],
         });
 
         let json = serde_json::to_string_pretty(&resp).unwrap();
         assert!(json.contains("permit"));
         assert!(json.contains("1847392"));
+        // No reasons: the field is omitted, so the wire format is unchanged.
+        assert!(!json.contains("reasons"));
+    }
+
+    #[test]
+    fn test_permit_request_reasons_optional() {
+        let without: PermitActionRequest =
+            serde_json::from_str(r#"{"action_id":"a","action_type":"t"}"#).unwrap();
+        assert!(without.reasons.is_empty());
+
+        let with: PermitActionRequest = serde_json::from_str(
+            r#"{"action_id":"a","action_type":"scale_out",
+                "reasons":[{"code":"stpa.unsafe_action","detail":"amount 12 above 4"},
+                           {"code":"stpa.action_too_early"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            with.reasons,
+            vec![
+                DecisionReason::new("stpa.unsafe_action", "amount 12 above 4"),
+                DecisionReason::code("stpa.action_too_early"),
+            ]
+        );
     }
 
     #[test]
