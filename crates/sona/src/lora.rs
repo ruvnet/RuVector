@@ -5,6 +5,7 @@
 //! - BaseLoRA: Rank 4-16, background adaptation (hourly)
 
 use crate::types::LearningSignal;
+#[cfg(feature = "serde-support")]
 use serde::{Deserialize, Serialize};
 
 /// Optimal batch size for processing (benchmark-validated)
@@ -28,7 +29,8 @@ pub const MICRO_LORA_MAX_GAIN: f32 = 1.0;
 /// - Rank-2 is ~5% faster than Rank-1 due to better SIMD vectorization
 /// - Batch size 32 optimal: 0.447ms per-vector, 2,236 ops/sec throughput
 /// - SIMD-enabled: +10% speedup over scalar
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub struct MicroLoRA {
     /// Down projection (hidden_dim -> rank)
     down_proj: Vec<f32>,
@@ -39,13 +41,13 @@ pub struct MicroLoRA {
     /// Hidden dimension
     hidden_dim: usize,
     /// Accumulated gradients for down
-    #[serde(skip)]
+    #[cfg_attr(feature = "serde-support", serde(skip))]
     grad_down: Vec<f32>,
     /// Accumulated gradients for up
-    #[serde(skip)]
+    #[cfg_attr(feature = "serde-support", serde(skip))]
     grad_up: Vec<f32>,
     /// Update count for averaging
-    #[serde(skip)]
+    #[cfg_attr(feature = "serde-support", serde(skip))]
     update_count: usize,
     /// Scaling factor
     scale: f32,
@@ -465,7 +467,8 @@ impl MicroLoRA {
 ///
 /// Higher rank (4-16) for more expressive adaptation.
 /// Applied hourly during background learning cycles.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub struct BaseLoRA {
     /// LoRA layers
     pub layers: Vec<LoRALayer>,
@@ -478,7 +481,8 @@ pub struct BaseLoRA {
 }
 
 /// Single LoRA layer
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub struct LoRALayer {
     /// Down projection weights
     pub down_proj: Vec<f32>,
