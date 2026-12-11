@@ -586,6 +586,9 @@ impl CoherenceEngine {
         node.state.state = new_state;
         node.state.updated_at = Utc::now();
         node.state.version += 1;
+        // Release the shard's write lock before `invalidate_edges_for_node` reads the
+        // same key: DashMap locks are not reentrant.
+        drop(node);
 
         self.increment_fingerprint();
         self.invalidate_edges_for_node(id);
@@ -1012,6 +1015,34 @@ mod tests {
         // Duplicate should fail
         let result = engine.add_node("n1", vec![0.0, 0.0]);
         assert!(matches!(result, Err(CoherenceError::NodeExists(_))));
+    }
+
+    /// `update_node` used to hold the `DashMap` write guard from `get_mut` while
+    /// `invalidate_edges_for_node` called `nodes.get` on the same key. DashMap locks
+    /// are not reentrant, so every update of an existing node deadlocked. Run on a
+    /// thread with a timeout so a regression fails instead of hanging the suite.
+    #[test]
+    fn test_update_node_does_not_deadlock() {
+        use std::sync::{mpsc, Arc};
+        let engine = Arc::new(CoherenceEngine::default());
+        engine.add_node("n1", vec![1.0, 0.0]).unwrap();
+        engine.add_node("n2", vec![1.0, 0.0]).unwrap();
+        engine.add_edge("n1", "n2", 1.0, None).unwrap();
+        let before = engine.compute_energy().total_energy;
+
+        let (tx, rx) = mpsc::channel();
+        let e = Arc::clone(&engine);
+        std::thread::spawn(move || {
+            e.update_node("n1", vec![0.0, 1.0]).unwrap();
+            e.update_node("n2", vec![0.5, 0.5]).unwrap();
+            tx.send(()).unwrap();
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("update_node deadlocked");
+
+        // The update took effect and cached residuals were invalidated.
+        let after = engine.compute_energy().total_energy;
+        assert!(after > before, "energy {after} should exceed {before} after diverging states");
     }
 
     #[test]
