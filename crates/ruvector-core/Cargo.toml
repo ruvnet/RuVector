@@ -125,6 +125,10 @@ harness = false
 name = "lattice_embedding_example"
 required-features = ["lattice-embeddings"]
 
+[[example]]
+name = "template_clustering"
+required-features = ["hnsw"]
+
 [features]
 default = ["simd", "simd-avx512", "storage", "hnsw", "api-embeddings", "parallel"]
 simd = ["simsimd"]  # SIMD acceleration (not available in WASM)
