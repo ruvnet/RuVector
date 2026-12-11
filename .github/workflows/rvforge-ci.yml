@@ -32,6 +32,9 @@ env:
   NODE_VERSION: '20.x'
   CARGO_TERM_COLOR: always
 
+permissions:
+  contents: read
+
 jobs:
   cli:
     name: rvforge CLI (${{ matrix.os }})
@@ -101,12 +104,13 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         if: steps.crate.outputs.present == 'true'
         with:
+          toolchain: stable
           components: clippy, rustfmt
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
         if: steps.crate.outputs.present == 'true'
         with:
           workspaces: '. -> target'
@@ -160,10 +164,12 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         if: steps.halves.outputs.present == 'true'
+        with:
+          toolchain: stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
         if: steps.halves.outputs.present == 'true'
         with:
           workspaces: '. -> target'
@@ -196,10 +202,12 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         if: steps.reader.outputs.present == 'true'
+        with:
+          toolchain: stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
         if: steps.reader.outputs.present == 'true'
         with:
           workspaces: 'crates/rvforge-reader -> crates/rvforge-reader/target'
