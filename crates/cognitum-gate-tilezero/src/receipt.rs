@@ -1,5 +1,6 @@
 //! Witness receipt and hash-chained log
 
+use crate::reason::{hash_reasons, DecisionReason};
 use crate::{ChainVerifyError, PermitToken};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -18,6 +19,13 @@ pub struct WitnessReceipt {
     pub witness_summary: WitnessSummary,
     /// Timestamp proof
     pub timestamp_proof: TimestampProof,
+    /// Caller-supplied reasons for the decision (see [`DecisionReason`]).
+    ///
+    /// Empty for decisions made with [`crate::TileZero::decide`]. When
+    /// non-empty they are covered by [`WitnessReceipt::hash`]; when empty
+    /// the hash is unchanged from receipts that predate this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<DecisionReason>,
 }
 
 impl WitnessReceipt {
@@ -28,6 +36,9 @@ impl WitnessReceipt {
         hasher.update(&self.token.signable_content());
         hasher.update(&self.previous_hash);
         hasher.update(&self.witness_summary.hash());
+        if !self.reasons.is_empty() {
+            hash_reasons(&mut hasher, &self.reasons);
+        }
         *hasher.finalize().as_bytes()
     }
 }
@@ -232,6 +243,7 @@ mod tests {
                 previous_receipt_hash: [0u8; 32],
                 merkle_root: [0u8; 32],
             },
+            reasons: vec![],
         };
 
         let hash = receipt.hash();
@@ -261,6 +273,7 @@ mod tests {
                     previous_receipt_hash: log.last_hash(),
                     merkle_root: [0u8; 32],
                 },
+                reasons: vec![],
             };
             log.append(receipt);
         }
