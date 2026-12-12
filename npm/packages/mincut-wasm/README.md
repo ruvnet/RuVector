@@ -44,6 +44,44 @@ For bulk loads use `batchInsertTyped(new Uint32Array([u0, v0, u1, v1, ...]), new
 
 Next step: pair it with [`@ruvector/graph-wasm`](https://www.npmjs.com/package/@ruvector/graph-wasm) to store the graph you are cutting.
 
+## Optional vertex ordering
+
+An order can change how many processed vertices still have neighbors to visit.
+Use this API when each such vertex costs a slot in downstream computation.
+
+```js
+import { optimizeOrdering } from '@ruvector/mincut-wasm/ordering';
+const edges = Uint32Array.of(2, 0, 0, 3, 3, 1);
+const plan = optimizeOrdering(4, edges);
+console.log(plan.order, plan.peak, plan.planningMs); // peak 1
+```
+
+Pass dense IDs from zero through vertexCount minus one. Supply every undirected
+edge once. This API handles simple graphs with unit weights, including isolated
+vertices. It rejects loops and duplicates. Vertex count must be below 2^26.
+For the web target, initialize the package's web WASM module before ordering.
+
+The score minimizes peak live vertices among the tested orders and breaks
+ties by summed live vertices over all prefixes. ID order always competes.
+No guarantee of global optimality, lower memory or faster execution follows.
+
+* `{ strategy: 'cheap' }` adds breadth first traversal and its reverse in
+  O(vertices + edges) time and space. Stops early on a certified best score.
+* `adaptive` (default) also tries a WASM partition if the best peak is at
+  least eight and the graph has at most 128 vertices. These are heuristics.
+* `compare` forces evaluation of both directions of a stable partition of
+  the traversal for every nonempty edge list. The extra WASM work can dominate.
+  The planner verifies coverage and reported cut weight before scoring.
+
+The result includes all candidate scores and the selected order. `planningMs`
+includes `partitionMs`. Imports and initialization are separate. Run
+`node bench/ordering.mjs > report.json` from the package checkout for independent
+set counts checked by deletion recursion, with seed 123, three warmups and 21
+rotating trials. The report includes raw rows, upper median summaries, module
+import time, planning and solver costs. The benchmark uses small synthetic
+graphs and a fixed integer mask solver. Its timings exclude graph generation,
+oracle validation and process launch.
+
 <!-- weaver:seo:links:start -->
 ## Works with / Used by
 
