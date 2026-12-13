@@ -258,7 +258,7 @@ impl McpGateTools {
         Ok(ReplayDecisionResponse {
             original_decision: receipt.token.decision.to_string(),
             replayed_decision: replayed.decision.to_string(),
-            match_confirmed: receipt.token.decision == replayed.decision,
+            match_confirmed: replayed.matched,
             state_snapshot: replayed.state_snapshot.to_json(),
         })
     }
