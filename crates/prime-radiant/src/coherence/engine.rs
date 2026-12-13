@@ -1042,7 +1042,10 @@ mod tests {
 
         // The update took effect and cached residuals were invalidated.
         let after = engine.compute_energy().total_energy;
-        assert!(after > before, "energy {after} should exceed {before} after diverging states");
+        assert!(
+            after > before,
+            "energy {after} should exceed {before} after diverging states"
+        );
     }
 
     #[test]
