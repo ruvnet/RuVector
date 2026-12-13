@@ -24,6 +24,12 @@ pub struct PermitActionRequest {
     /// Additional context
     #[serde(default)]
     pub context: ContextInfo,
+    /// Optional e-value for this action being safe, from the caller's own
+    /// checks of the action. It multiplies the gate's aggregated evidence
+    /// for this decision (see `TileZero::decide_with_evidence`); absent
+    /// means neutral (1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<f64>,
 }
 
 /// Target information for an action

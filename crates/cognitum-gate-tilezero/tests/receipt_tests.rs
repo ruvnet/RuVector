@@ -40,6 +40,7 @@ fn create_test_summary() -> WitnessSummary {
         evidential: EvidentialWitness {
             e_value: 150.0,
             verdict: "accept".to_string(),
+            action_e_value: 1.0,
         },
     }
 }
@@ -407,6 +408,7 @@ mod evidential_witness {
         let witness = EvidentialWitness {
             e_value: 250.0,
             verdict: "accept".to_string(),
+            action_e_value: 1.0,
         };
 
         assert_eq!(witness.e_value, 250.0);
@@ -418,16 +420,19 @@ mod evidential_witness {
         let accept = EvidentialWitness {
             e_value: 200.0,
             verdict: "accept".to_string(),
+            action_e_value: 1.0,
         };
 
         let cont = EvidentialWitness {
             e_value: 50.0,
             verdict: "continue".to_string(),
+            action_e_value: 1.0,
         };
 
         let reject = EvidentialWitness {
             e_value: 0.005,
             verdict: "reject".to_string(),
+            action_e_value: 1.0,
         };
 
         assert_eq!(accept.verdict, "accept");
