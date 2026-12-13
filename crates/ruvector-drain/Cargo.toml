@@ -1,0 +1,17 @@
+[package]
+name = "ruvector-drain"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+description = "Online log template mining with the Drain fixed-depth parse tree: bounded memory, no_std, no dependencies"
+authors = ["Ruvector Team"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ruvnet/ruvector"
+keywords = ["drain", "logs", "template-mining", "telemetry", "ruvector"]
+categories = ["algorithms", "parsing", "no-std"]
+readme = "README.md"
+
+[dependencies]
+
+[lints]
+workspace = true
