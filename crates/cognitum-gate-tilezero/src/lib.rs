@@ -180,26 +180,11 @@ impl TileZero {
 
         let graph = self.supergraph.read().await;
 
-        // Three stacked filters:
-        // 1. Structural filter (global cut on reduced graph)
-        let structural_ok = graph.global_cut() >= self.thresholds.min_cut;
-
-        // 2. Shift filter (aggregated shift pressure)
-        let shift_pressure = graph.aggregate_shift_pressure();
-        let shift_ok = shift_pressure < self.thresholds.max_shift;
-
-        // 3. Evidence filter
-        let e_aggregate = graph.aggregate_evidence();
-        let evidence_decision = self.evidence_decision(e_aggregate);
-
-        // Combined decision
-        let decision = match (structural_ok, shift_ok, evidence_decision) {
-            (false, _, _) => GateDecision::Deny,
-            (_, false, _) => GateDecision::Defer,
-            (_, _, EvidenceDecision::Reject) => GateDecision::Deny,
-            (_, _, EvidenceDecision::Continue) => GateDecision::Defer,
-            (true, true, EvidenceDecision::Accept) => GateDecision::Permit,
-        };
+        let decision = self.three_filter_decision(
+            graph.global_cut(),
+            graph.aggregate_shift_pressure(),
+            graph.aggregate_evidence(),
+        );
 
         // Compute witness hash
         let witness_summary = graph.witness_summary();
@@ -225,6 +210,27 @@ impl TileZero {
         self.emit_receipt(&signed_token, &witness_summary).await;
 
         signed_token
+    }
+
+    /// The three stacked filters, as a function of their inputs alone
+    ///
+    /// Shared by [`TileZero::decide`] and [`TileZero::replay`], so a replayed
+    /// decision is computed by the same code as the original.
+    fn three_filter_decision(&self, cut: f64, shift_pressure: f64, e_value: f64) -> GateDecision {
+        // 1. Structural filter (global cut on reduced graph)
+        let structural_ok = cut >= self.thresholds.min_cut;
+        // 2. Shift filter (aggregated shift pressure)
+        let shift_ok = shift_pressure < self.thresholds.max_shift;
+        // 3. Evidence filter
+        let evidence_decision = self.evidence_decision(e_value);
+
+        match (structural_ok, shift_ok, evidence_decision) {
+            (false, _, _) => GateDecision::Deny,
+            (_, false, _) => GateDecision::Defer,
+            (_, _, EvidenceDecision::Reject) => GateDecision::Deny,
+            (_, _, EvidenceDecision::Continue) => GateDecision::Defer,
+            (true, true, EvidenceDecision::Accept) => GateDecision::Permit,
+        }
     }
 
     /// Get evidence decision based on accumulated e-value
@@ -271,12 +277,30 @@ impl TileZero {
     }
 
     /// Replay a decision for audit purposes
+    ///
+    /// Recomputes the decision from the filter inputs recorded in the
+    /// receipt's witness summary (structural cut, shift pressure and e-value)
+    /// under this arbiter's thresholds, with the same code as
+    /// [`TileZero::decide`], and reports whether it agrees with the decision
+    /// in the signed token.
+    ///
+    /// A mismatch means the receipt's decision does not follow from its
+    /// recorded inputs under these thresholds: the thresholds have changed
+    /// since, or the receipt was produced elsewhere. (A token whose decision
+    /// was altered fails signature verification, and a summary whose values
+    /// were altered breaks the hash chain; replay checks the decision rule.)
     pub async fn replay(&self, receipt: &WitnessReceipt) -> ReplayResult {
-        // In a full implementation, this would reconstruct state from checkpoints
-        // For now, return the original decision
+        let summary = &receipt.witness_summary;
+        let decision = self.three_filter_decision(
+            summary.structural.cut_value,
+            summary.predictive.shift_pressure,
+            summary.evidential.e_value,
+        );
         ReplayResult {
-            decision: receipt.token.decision,
-            state_snapshot: receipt.witness_summary.clone(),
+            decision,
+            original_decision: receipt.token.decision,
+            matched: decision == receipt.token.decision,
+            state_snapshot: summary.clone(),
         }
     }
 
@@ -311,8 +335,12 @@ impl TileZero {
 /// Result of replaying a decision
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayResult {
-    /// The replayed decision
+    /// The decision recomputed from the receipt's recorded filter inputs
     pub decision: GateDecision,
+    /// The decision in the receipt's signed token
+    pub original_decision: GateDecision,
+    /// Whether the recomputed decision equals the original
+    pub matched: bool,
     /// State snapshot at decision time
     pub state_snapshot: WitnessSummary,
 }
