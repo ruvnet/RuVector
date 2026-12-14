@@ -129,6 +129,23 @@ export function isRequestAuthorized(headers: IncomingHttpHeaders, auth: ApiAuthC
   }
 }
 
+/**
+ * The Access-Control-Allow-Origin value for a request, or null to send none.
+ *
+ * The API has no CSRF protection and auth is off by default, so a wildcard
+ * would let any web page drive it. Only origins listed (comma-separated) in
+ * RUVBOT_CORS_ORIGINS are allowed; `*` and `null` are never echoed.
+ */
+export function corsAllowOrigin(
+  origin: string | string[] | undefined,
+  allowList: string | undefined = process.env.RUVBOT_CORS_ORIGINS,
+): string | null {
+  const o = Array.isArray(origin) ? origin[0] : origin;
+  if (!o || o === 'null' || o === '*' || !allowList) return null;
+  const allowed = allowList.split(',').map((s) => s.trim()).filter((s) => s && s !== '*');
+  return allowed.includes(o) ? o : null;
+}
+
 const PUBLIC_PATHS = new Set(['/', '/health', '/healthz', '/ready', '/readyz']);
 
 /** Paths that never require authentication (landing page and probes). */
