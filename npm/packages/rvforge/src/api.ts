@@ -116,7 +116,23 @@ export class ForgeApiClient {
 
   /** Fetch an artifact body as bytes. Callers verify the digest themselves. */
   async fetchArtifact(url: string): Promise<Buffer> {
-    const response = await this.send('GET', url, undefined, { accept: 'application/octet-stream' });
+    // The URL comes from the service's response. Artifacts are often served
+    // from storage or a CDN, so the token goes only to the service's origin.
+    let target: URL;
+    try {
+      target = new URL(url, `${this.baseUrl}/`);
+    } catch {
+      throw new ForgeError(ForgeErrorCode.NETWORK, 'Build service returned an invalid artifact URL.');
+    }
+    if (target.protocol !== 'https:' && target.protocol !== 'http:') {
+      throw new ForgeError(ForgeErrorCode.NETWORK, 'Build service returned a non-http(s) artifact URL.', {
+        protocol: target.protocol,
+      });
+    }
+    const sameOrigin = target.origin === new URL(this.baseUrl).origin;
+    const response = await this.send('GET', target.href, undefined, {
+      accept: 'application/octet-stream',
+    }, sameOrigin);
     const buffer = Buffer.from(await response.arrayBuffer());
     return buffer;
   }
@@ -141,6 +157,7 @@ export class ForgeApiClient {
     url: string,
     body: unknown,
     headers: { accept: string },
+    withToken = true,
   ): Promise<Response> {
     if (typeof this.fetchImpl !== 'function') {
       throw new ForgeError(
@@ -151,7 +168,7 @@ export class ForgeApiClient {
 
     const requestHeaders: Record<string, string> = { accept: headers.accept };
     if (body !== undefined) requestHeaders['content-type'] = 'application/json';
-    if (this.token) requestHeaders.authorization = `Bearer ${this.token}`;
+    if (this.token && withToken) requestHeaders.authorization = `Bearer ${this.token}`;
 
     let response: Response;
     try {

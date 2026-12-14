@@ -52,7 +52,8 @@ export const WebhookConfigSchema = z.object({
 export const APIConfigSchema = z.object({
   enabled: z.boolean().default(true),
   port: z.number().int().min(1).max(65535).default(3000),
-  host: z.string().default('0.0.0.0'),
+  // Loopback by default: API auth is opt-in (RUVBOT_API_KEY), so exposing it is explicit.
+  host: z.string().default('127.0.0.1'),
   cors: z.boolean().default(true),
   rateLimit: z.object({
     max: z.number().int().default(100),

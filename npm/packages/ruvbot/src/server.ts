@@ -22,6 +22,7 @@ import {
   readJsonBody,
   isRequestAuthorized,
   isPublicPath,
+  corsAllowOrigin,
   summarizeSession,
   PayloadTooLargeError,
   InvalidJsonError,
@@ -522,9 +523,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
   const method = req.method || 'GET';
 
   // CORS headers
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  const corsOrigin = corsAllowOrigin(req.headers.origin);
+  res.setHeader('Vary', 'Origin');
+  if (corsOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', corsOrigin);
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
 
   if (method === 'OPTIONS') {
     res.writeHead(204);
