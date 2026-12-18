@@ -294,6 +294,10 @@ pub fn check_coherence(labels: &Grid) -> CoherenceReport {
 // ---------------------------------------------------------------------------
 
 const MAGIC: &[u8; 4] = b"SCT1";
+/// Largest embedding dimension [`AcousticMemory::from_bytes`] accepts.
+const MAX_DIM: usize = 1 << 16;
+/// Smallest serialized record: two string lengths, timestamp, dice, mae, elen.
+const MIN_RECORD_BYTES: usize = 4 + 4 + 8 + 4 + 4 + 4;
 
 impl AcousticMemory {
     /// Serialize the index to a compact binary buffer.
@@ -325,6 +329,12 @@ impl AcousticMemory {
         }
         let dim = c.u32()? as usize;
         let count = c.u32()? as usize;
+        // Untrusted header: `insert` pads every embedding to `dim`, and each
+        // record occupies at least MIN_RECORD_BYTES, so bound both before
+        // allocating anything.
+        if dim > MAX_DIM || count > c.remaining() / MIN_RECORD_BYTES {
+            return None;
+        }
         let mut mem = AcousticMemory::new(dim);
         for _ in 0..count {
             let id = get_str(&mut c)?;
@@ -333,6 +343,9 @@ impl AcousticMemory {
             let mean_dice = c.f32()?;
             let mae = c.f32()?;
             let elen = c.u32()? as usize;
+            if elen > c.remaining() / 4 {
+                return None;
+            }
             let mut embedding = Vec::with_capacity(elen);
             for _ in 0..elen {
                 embedding.push(c.f32()?);
@@ -361,8 +374,11 @@ struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
+    fn remaining(&self) -> usize {
+        self.buf.len() - self.pos
+    }
     fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        if self.pos + n > self.buf.len() {
+        if n > self.remaining() {
             return None;
         }
         let s = &self.buf[self.pos..self.pos + n];

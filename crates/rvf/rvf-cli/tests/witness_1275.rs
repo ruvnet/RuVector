@@ -176,3 +176,50 @@ fn legacy_70_byte_records_are_reported_not_valid() {
     let o = rvf(&["verify-witness", "--allow-legacy", "s.rvf"], d.path());
     assert!(o.status.success(), "{}", text(&o));
 }
+
+/// A 64-byte segment header with the given type and declared payload length.
+fn crafted_header(seg_type: u8, payload_len: u64) -> Vec<u8> {
+    let mut h = vec![0u8; 64];
+    h[0..4].copy_from_slice(&0x5256_4653u32.to_le_bytes());
+    h[4] = 1;
+    h[5] = seg_type;
+    h[0x10..0x18].copy_from_slice(&payload_len.to_le_bytes());
+    h
+}
+
+fn assert_no_panic(o: &Output) {
+    let t = text(o);
+    assert_ne!(o.status.code(), Some(101), "command panicked: {t}");
+    assert!(!t.contains("panicked"), "command panicked: {t}");
+}
+
+#[test]
+fn verify_attestation_survives_wrapping_payload_length() {
+    let d = store();
+    let path = d.path().join("s.rvf");
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend(crafted_header(0x0A, 0xFFFF_FFFF_FFFF_FFC0));
+    std::fs::write(&path, bytes).unwrap();
+    assert_no_panic(&rvf(&["verify-attestation", "s.rvf"], d.path()));
+}
+
+#[test]
+fn rebuild_refcounts_survives_truncated_cow_map() {
+    let d = store();
+    let path = d.path().join("s.rvf");
+    let mut bytes = std::fs::read(&path).unwrap();
+    // COW map segment at end of file whose 64-byte payload is shorter than
+    // the header fields the scanner reads.
+    bytes.extend(crafted_header(0x20, 64));
+    let mut payload = vec![0u8; 64];
+    payload[0..4].copy_from_slice(&0x5256_434Du32.to_le_bytes());
+    bytes.extend(payload);
+    std::fs::write(&path, &bytes).unwrap();
+    assert_no_panic(&rvf(&["rebuild-refcounts", "s.rvf"], d.path()));
+
+    // Wrapping payload length on a COW map segment.
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend(crafted_header(0x20, 0xFFFF_FFFF_FFFF_FFC0));
+    std::fs::write(&path, bytes).unwrap();
+    assert_no_panic(&rvf(&["rebuild-refcounts", "s.rvf"], d.path()));
+}
