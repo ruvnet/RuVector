@@ -22,6 +22,9 @@ pub struct Grid {
     pub data: Vec<f32>,
 }
 
+/// Largest PGM side length [`Grid::from_pgm`] accepts.
+pub const MAX_PGM_SIDE: usize = 8192;
+
 impl Grid {
     /// Allocate a grid filled with `fill`.
     pub fn filled(nx: usize, ny: usize, dx: f32, dy: f32, origin: Point, fill: f32) -> Self {
@@ -169,6 +172,8 @@ impl Grid {
 
     /// Parse a binary PGM (P5) into a square grid of raw 0..255 values.
     ///
+    /// Images wider than [`MAX_PGM_SIDE`] are rejected.
+    ///
     /// Returns `None` on malformed input. Used to ingest real anatomical slices
     /// as ground-truth phantoms.
     pub fn from_pgm(bytes: &[u8], extent: f32) -> Option<Grid> {
@@ -182,7 +187,14 @@ impl Grid {
         let h: usize = parse_ascii(read_token(bytes, &mut pos)?)?;
         let _max: usize = parse_ascii(read_token(bytes, &mut pos)?)?;
         pos += 1; // single whitespace after maxval
-        if w != h || pos + w * h > bytes.len() {
+
+        // Untrusted header: bound the side length and use checked arithmetic so
+        // a crafted `w * h` cannot wrap past the length check.
+        if w != h || w == 0 || w > MAX_PGM_SIDE {
+            return None;
+        }
+        let end = w.checked_mul(h).and_then(|n| n.checked_add(pos))?;
+        if end > bytes.len() {
             return None;
         }
         let mut g = Grid::square(w, extent, 0.0);

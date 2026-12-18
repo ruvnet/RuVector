@@ -47,12 +47,13 @@ fn find_attestation_witness_payloads(raw: &[u8]) -> Vec<Vec<u8>> {
             ]) as usize;
 
             let payload_start = i + SEGMENT_HEADER_SIZE;
-            let payload_end = payload_start + payload_len;
+            // The length field is untrusted: a wrapping sum would pass the
+            // bound check and panic on the slice below.
+            let payload_end = payload_start.checked_add(payload_len);
 
-            if seg_type == SegmentType::Witness as u8
-                && payload_end <= raw.len()
-                && payload_len >= 4
-            {
+            if let Some(payload_end) = payload_end.filter(|&e| {
+                seg_type == SegmentType::Witness as u8 && e <= raw.len() && payload_len >= 4
+            }) {
                 let payload = &raw[payload_start..payload_end];
                 // Attestation witness payloads start with a u32 count + offset
                 // table.  A plain witness chain (raw entries) would have bytes
@@ -68,11 +69,12 @@ fn find_attestation_witness_payloads(raw: &[u8]) -> Vec<Vec<u8>> {
                 }
             }
 
-            let advance = SEGMENT_HEADER_SIZE + payload_len;
-            if advance > 0 && i.checked_add(advance).is_some() {
-                i += advance;
-            } else {
-                i += 1;
+            match SEGMENT_HEADER_SIZE
+                .checked_add(payload_len)
+                .and_then(|advance| i.checked_add(advance))
+            {
+                Some(next) => i = next,
+                None => i += 1,
             }
         } else {
             i += 1;
