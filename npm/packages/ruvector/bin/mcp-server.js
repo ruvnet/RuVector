@@ -140,9 +140,15 @@ function jsonResult(obj, isError = false) {
 
 // Native VectorDB stores, as written by `ruvector create/insert`: the
 // dimension lives in a <path>.meta.json sidecar next to the database.
+// The sidecar is a separate path, so it is confined on its own: a symlinked
+// sidecar must not redirect the read or write outside the allowed roots.
+function vectorSidecarPath(dbPath) {
+  return validateRvfPath(`${dbPath}.meta.json`);
+}
+
 function readVectorSidecar(dbPath) {
   try {
-    const meta = JSON.parse(fs.readFileSync(`${dbPath}.meta.json`, 'utf8'));
+    const meta = JSON.parse(fs.readFileSync(vectorSidecarPath(dbPath), 'utf8'));
     const dimension = Number.isInteger(meta.dimension) && meta.dimension > 0 && meta.dimension <= recordValidate.LIMITS.maxDimension
       ? meta.dimension : null;
     return { dimension, metric: typeof meta.metric === 'string' ? meta.metric : 'cosine' };
@@ -2561,6 +2567,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         try {
           const dbPath = validateRvfPath(args.path);
           if (fs.existsSync(dbPath)) throw new Error(`Already exists: ${dbPath}`);
+          const metaPath = vectorSidecarPath(dbPath);
           const dimension = args.dimension;
           if (!Number.isInteger(dimension) || dimension < 1 || dimension > recordValidate.LIMITS.maxDimension) {
             throw new Error(`dimension must be an integer between 1 and ${recordValidate.LIMITS.maxDimension}`);
@@ -2570,7 +2577,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           const { VectorDB } = require('../dist/index.js');
           // The native store is created on first open.
           new VectorDB({ dimensions: dimension, metric, storagePath: dbPath });
-          fs.writeFileSync(`${dbPath}.meta.json`, JSON.stringify({ dimension, metric, version: 1 }));
+          fs.writeFileSync(metaPath, JSON.stringify({ dimension, metric, version: 1 }));
           return jsonResult({ success: true, path: dbPath, dimension, metric });
         } catch (e) { return jsonResult({ success: false, error: e.message }, true); }
       }
