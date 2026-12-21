@@ -20,6 +20,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'crates/ruvector-embed-core/**'
       - 'crates/ruvector-typesafe-core/**'
       - 'crates/ruvector-typesafe-ffi/**'
       - 'npm/packages/typesafe/**'
@@ -27,6 +28,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'crates/ruvector-embed-core/**'
       - 'crates/ruvector-typesafe-core/**'
       - 'crates/ruvector-typesafe-ffi/**'
       - 'npm/packages/typesafe/**'
@@ -61,10 +63,12 @@ jobs:
       fail-fast: false
       matrix:
         settings:
-          - host: ubuntu-22.04
+          - host: ubuntu-24.04
+            container: ubuntu:22.04
             target: x86_64-unknown-linux-gnu
             platform: linux-x64-gnu
-          - host: ubuntu-22.04-arm
+          - host: ubuntu-24.04-arm
+            container: ubuntu:22.04
             target: aarch64-unknown-linux-gnu
             platform: linux-arm64-gnu
           - host: macos-15-intel
@@ -79,8 +83,18 @@ jobs:
 
     name: Build Typesafe ${{ matrix.settings.platform }}
     runs-on: ${{ matrix.settings.host }}
+    container: ${{ matrix.settings.container }}
 
     steps:
+      - name: Bootstrap ubuntu:22.04 build container (keeps the glibc floor)
+        if: ${{ matrix.settings.container != '' }}
+        shell: bash
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            sudo git curl wget ca-certificates build-essential pkg-config xz-utils unzip zip python3 jq file \
+            libssl-dev cmake clang libclang-dev
+          git config --global --add safe.directory '*'
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Setup Node.js
@@ -91,7 +105,9 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         with:
-          toolchain: stable
+          # Pinned, not `stable`: cargo 1.100 (stable since 2026-11-09) breaks
+          # ort-sys 2.0.0-rc.13 copy-dylibs (see the native regression step).
+          toolchain: 1.99.1
           targets: ${{ matrix.settings.target }}
 
       - name: Cache Rust
@@ -276,7 +292,7 @@ jobs:
 
   release-bench:
     name: ONNX ticket evidence (strict for manual publish)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     needs: build
     if: github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/main' && inputs.publish == true)
     defaults:
@@ -301,7 +317,39 @@ jobs:
       - name: Reject changed release gates or unpinned model assets
         run: node scripts/verify-release-bench.mjs --preflight-models
       - name: Download and verify hash-pinned model assets
-        run: node scripts/fetch-models.mjs --model bge-small-en-v1.5
+        run: |
+          node scripts/fetch-models.mjs --model bge-small-en-v1.5
+          node scripts/fetch-models.mjs --model bge-small-en-v1.5-int8
+      - name: Setup Rust for the native INT8 regression
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          # Pinned, not `stable`: cargo 1.100 changed the build-script layout to
+          # target/<profile>/build/<pkg>/<hash>/out, and ort-sys 2.0.0-rc.13's
+          # copy-dylibs derives the target dir as OUT_DIR.ancestors().nth(3),
+          # which then lands on target/<profile>/build and panics (ENOENT on
+          # build/examples). Move this pin when ort is upgraded past rc.13.
+          toolchain: 1.99.1
+      - name: Cache native regression build
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        with:
+          key: typesafe-native-regression
+      - name: Require exact INT8 embedding parity across batch composition
+        working-directory: .
+        env:
+          ORT_LIB_PATH: ${{ runner.temp }}/ort-link
+          ORT_PREFER_DYNAMIC_LINK: '1'
+          LD_LIBRARY_PATH: ${{ runner.temp }}/ort-link
+        run: |
+          # The release artifact ships only libonnxruntime.so.1; the linker's
+          # -lonnxruntime needs the unversioned name. Link from a scratch dir so
+          # the release artifact directory is left untouched.
+          src="${{ github.workspace }}/npm/packages/typesafe/native/linux-x64-gnu"
+          mkdir -p "$ORT_LIB_PATH"
+          cp "$src"/libonnxruntime.so.1 "$src"/libonnxruntime_providers_shared.so "$ORT_LIB_PATH"/
+          ln -s libonnxruntime.so.1 "$ORT_LIB_PATH/libonnxruntime.so"
+          cargo test --locked -p ruvector-embed-core --features native \
+            --test native_models int8_embeddings_are_independent_of_batch_composition \
+            -- --exact --ignored
       - name: Score full frozen ONNX tickets
         run: |
           args=(--suite tickets --arm both --embedder onnx \
@@ -332,7 +380,7 @@ jobs:
 
   publish:
     name: Publish Typesafe Packages
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     needs: [build, release-bench]
     # Exact shipped binary and frozen ONNX ticket gates must pass first.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true
@@ -449,7 +497,9 @@ jobs:
             "keywords": ["ruvector", "typesafe", "decisions", "napi-rs"],
             "author": "ruv.io Team <info@ruv.io>",
             "license": "MIT",
-            "repository": {"type": "git", "url": "https://github.com/ruvnet/ruvector"},
+            "homepage": "https://ruv.io",
+            "repository": {"type": "git", "url": "git+https://github.com/ruvnet/RuVector.git", "directory": "npm/packages/typesafe"},
+            "bugs": {"url": "https://github.com/ruvnet/RuVector/issues"},
             "engines": {"node": ">= 18"},
             "publishConfig": {"registry": "https://registry.npmjs.org/", "access": "public"}
           }

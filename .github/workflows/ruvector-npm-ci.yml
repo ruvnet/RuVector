@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths:
       - 'npm/packages/ruvector/**'
+      - 'npm/packages/weight-space/**'
       - '.github/workflows/ruvector-npm-ci.yml'
   pull_request:
     paths:
       - 'npm/packages/ruvector/**'
+      - 'npm/packages/weight-space/**'
       - '.github/workflows/ruvector-npm-ci.yml'
   workflow_dispatch:
 
@@ -29,7 +31,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   build:
     name: Build
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
@@ -88,7 +90,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   unit-tests:
     name: Unit & CLI tests
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     needs: build
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -115,6 +117,12 @@ jobs:
       - name: CLI commands test
         run: node test/cli-commands.js
 
+      - name: neural-q (ruv-fann real import, tabular fallback, CJS entry)
+        run: node test/neural-q.js
+
+      - name: LearningEngine.import() accepts pre-0.3.22 state (type-level)
+        run: node test/learning-import-types.js
+
       - name: SIGTERM cleanup test
         run: node test/sigterm-cleanup.js
 
@@ -131,12 +139,27 @@ jobs:
         # Glob form: Node 22 treats `--test <dir>` as a module path, not a scan.
         run: node --test tests/*.test.mjs
 
+      - name: weight-space absent — CLI/MCP install hint, require('ruvector') still loads
+        # @ruvector/weight-space is a hard dependency, so it is installed above; the
+        # test hides it with a resolve shim to prove a pruned install still degrades
+        # to the install hint instead of crashing.
+        run: node test/weight-space-optional.js
+
+      - name: weight-space present — ruvector weights CLI + weights_* MCP (real import)
+        # A plain install resolves the published dependency; fail loudly if it does
+        # not, rather than letting the CLI test skip.
+        run: |
+          set -e
+          node -e "require('@ruvector/weight-space')"
+          node test/weight-space-cli.js
+          node test/weight-space-edit.js
+
   # ──────────────────────────────────────────────────────────────────────────
   # 3. FUNCTIONAL SMOKE — npx-style CLI works end-to-end
   # ──────────────────────────────────────────────────────────────────────────
   functional-smoke:
     name: Functional smoke (npx ruvector)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     needs: build
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -236,7 +259,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   learning-check:
     name: Learning check (HNSW activates)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     needs: build
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -354,7 +377,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   perf-benchmark:
     name: Performance benchmark (≥2× speedup at N=5000)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     needs: build
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -465,7 +488,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   recall-quality:
     name: Recall quality (recall@10 ≥ 0.88 at N=10k)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     needs: build
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -585,7 +608,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   tarball-integrity:
     name: Tarball integrity
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     needs: build
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -666,7 +689,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   ci-pass:
     name: CI pass
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     needs:
       - build
       - unit-tests
