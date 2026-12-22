@@ -23,6 +23,24 @@ const MAX_TEST_VECTORS: usize = 10_000;
 const MAX_TOKENS_PER_VECTOR: usize = 65_536;
 /// Maximum expected values per test vector
 const MAX_EXPECTED_PER_VECTOR: usize = 1_000_000;
+/// Smallest encoding of one test vector: token count, expected count, max_abs_err
+const MIN_TEST_VECTOR_BYTES: usize = 2 + 4 + 4;
+
+/// Reject a length prefix that is not backed by bytes left in the input, so
+/// a short artifact cannot make the reader allocate the declared size up front.
+fn ensure_remaining(cursor: &std::io::Cursor<&[u8]>, needed: usize, what: &str) -> Result<()> {
+    let remaining = cursor
+        .get_ref()
+        .len()
+        .saturating_sub(cursor.position() as usize);
+    if needed > remaining {
+        return Err(Error::InvalidArtifact(format!(
+            "{} needs {} bytes but only {} remain",
+            what, needed, remaining
+        )));
+    }
+    Ok(())
+}
 
 /// Pack an artifact to bytes
 pub fn pack_artifact(artifact: &ModelArtifact) -> Result<Vec<u8>> {
@@ -114,6 +132,7 @@ pub fn unpack_artifact(data: &[u8]) -> Result<ModelArtifact> {
             manifest_len, MAX_MANIFEST_SIZE
         )));
     }
+    ensure_remaining(&cursor, manifest_len, "Manifest")?;
     let mut manifest_bytes = vec![0u8; manifest_len];
     cursor.read_exact(&mut manifest_bytes)?;
     let manifest = serde_json::from_slice(&manifest_bytes)?;
@@ -127,6 +146,7 @@ pub fn unpack_artifact(data: &[u8]) -> Result<ModelArtifact> {
             weights_len, MAX_WEIGHTS_SIZE
         )));
     }
+    ensure_remaining(&cursor, weights_len, "Weights")?;
     let mut weights = vec![0u8; weights_len];
     cursor.read_exact(&mut weights)?;
 
@@ -141,6 +161,7 @@ pub fn unpack_artifact(data: &[u8]) -> Result<ModelArtifact> {
                 len, MAX_BLOB_SIZE
             )));
         }
+        ensure_remaining(&cursor, len, "Bitstream")?;
         let mut data = vec![0u8; len];
         cursor.read_exact(&mut data)?;
         Some(data)
@@ -159,6 +180,7 @@ pub fn unpack_artifact(data: &[u8]) -> Result<ModelArtifact> {
                 len, MAX_BLOB_SIZE
             )));
         }
+        ensure_remaining(&cursor, len, "Calibration")?;
         let mut data = vec![0u8; len];
         cursor.read_exact(&mut data)?;
         Some(data)
@@ -175,6 +197,7 @@ pub fn unpack_artifact(data: &[u8]) -> Result<ModelArtifact> {
             num_vectors, MAX_TEST_VECTORS
         )));
     }
+    ensure_remaining(&cursor, num_vectors * MIN_TEST_VECTOR_BYTES, "Test vectors")?;
     let mut test_vectors = Vec::with_capacity(num_vectors);
 
     for _ in 0..num_vectors {
@@ -187,6 +210,7 @@ pub fn unpack_artifact(data: &[u8]) -> Result<ModelArtifact> {
                 num_tokens, MAX_TOKENS_PER_VECTOR
             )));
         }
+        ensure_remaining(&cursor, num_tokens * 2, "Test vector tokens")?;
         let mut tokens = Vec::with_capacity(num_tokens);
         for _ in 0..num_tokens {
             cursor.read_exact(&mut read_buf[..2])?;
@@ -202,6 +226,7 @@ pub fn unpack_artifact(data: &[u8]) -> Result<ModelArtifact> {
                 num_expected, MAX_EXPECTED_PER_VECTOR
             )));
         }
+        ensure_remaining(&cursor, num_expected * 2, "Test vector expected values")?;
         let mut expected = Vec::with_capacity(num_expected);
         for _ in 0..num_expected {
             cursor.read_exact(&mut read_buf[..2])?;
