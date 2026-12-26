@@ -260,6 +260,12 @@ fn validate_segment(segment: &MetadataSegment) -> Result<(), MetadataDecodeError
             return Err(MetadataDecodeError::InvalidSchema);
         }
     }
+    if segment.schema.len() > MAX_META_FIELDS
+        || segment.file_metadata.len() > MAX_META_FIELDS
+        || segment.records.len() > MAX_META_RECORDS
+    {
+        return Err(MetadataDecodeError::ResourceLimit);
+    }
     let mut previous = None;
     for entry in &segment.schema {
         if previous.is_some_and(|id| id >= entry.field_id)
@@ -269,6 +275,12 @@ fn validate_segment(segment: &MetadataSegment) -> Result<(), MetadataDecodeError
             return Err(MetadataDecodeError::InvalidOrdering);
         }
         previous = Some(entry.field_id);
+    }
+    for entry in &segment.file_metadata {
+        if entry.key.len() > MAX_META_NAME_BYTES {
+            return Err(MetadataDecodeError::ResourceLimit);
+        }
+        validate_untyped_value(&entry.value)?;
     }
     for pair in segment.file_metadata.windows(2) {
         if pair[0].key >= pair[1].key {
@@ -282,6 +294,9 @@ fn validate_segment(segment: &MetadataSegment) -> Result<(), MetadataDecodeError
     }
     for record in &segment.records {
         if let MetadataRecordOp::Upsert(fields) = &record.operation {
+            if fields.len() > MAX_META_FIELDS {
+                return Err(MetadataDecodeError::ResourceLimit);
+            }
             for pair in fields.windows(2) {
                 if pair[0].0 >= pair[1].0 {
                     return Err(MetadataDecodeError::InvalidOrdering);
@@ -301,21 +316,32 @@ fn validate_segment(segment: &MetadataSegment) -> Result<(), MetadataDecodeError
 }
 
 #[cfg(feature = "alloc")]
+fn validate_untyped_value(value: &MetadataValue) -> Result<(), MetadataDecodeError> {
+    match value {
+        MetadataValue::String(v) if v.len() > MAX_META_VALUE_BYTES => {
+            Err(MetadataDecodeError::ResourceLimit)
+        }
+        MetadataValue::Bytes(v) if v.len() > MAX_META_VALUE_BYTES => {
+            Err(MetadataDecodeError::ResourceLimit)
+        }
+        MetadataValue::F64(v) if !v.is_finite() => Err(MetadataDecodeError::NonFiniteFloat),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(feature = "alloc")]
 fn validate_value(
     value: &MetadataValue,
     schema: &MetadataSchemaEntry,
 ) -> Result<(), MetadataDecodeError> {
+    validate_untyped_value(value)?;
     let valid = match value {
         MetadataValue::Null => schema.nullable,
-        MetadataValue::String(v) => {
-            schema.value_type == MetadataType::String && v.len() <= MAX_META_VALUE_BYTES
-        }
-        MetadataValue::Bytes(v) => {
-            schema.value_type == MetadataType::Bytes && v.len() <= MAX_META_VALUE_BYTES
-        }
+        MetadataValue::String(_) => schema.value_type == MetadataType::String,
+        MetadataValue::Bytes(_) => schema.value_type == MetadataType::Bytes,
         MetadataValue::I64(_) => schema.value_type == MetadataType::I64,
         MetadataValue::U64(_) => schema.value_type == MetadataType::U64,
-        MetadataValue::F64(v) => schema.value_type == MetadataType::F64 && v.is_finite(),
+        MetadataValue::F64(_) => schema.value_type == MetadataType::F64,
         MetadataValue::Bool(_) => schema.value_type == MetadataType::Bool,
         MetadataValue::DeleteField => true,
     };
@@ -614,6 +640,113 @@ mod tests {
             vector_id: 1,
             operation: MetadataRecordOp::Upsert(vec![(1, MetadataValue::F64(f64::NAN))]),
         });
-        assert!(segment.encode().is_err());
+        assert_eq!(segment.encode(), Err(MetadataDecodeError::NonFiniteFloat));
+    }
+
+    #[test]
+    fn enforces_file_metadata_and_record_size_limits_at_encode() {
+        let make_file_seg = |key: String, value: MetadataValue| MetadataSegment {
+            generation: 1,
+            base_generation: None,
+            full_snapshot: true,
+            schema: vec![],
+            file_metadata: vec![FileMetadataRecord { key, value }],
+            records: vec![],
+        };
+
+        // Exact ceilings round-trip through encode + decode.
+        let exact_str = make_file_seg(
+            "k".repeat(MAX_META_NAME_BYTES),
+            MetadataValue::String("a".repeat(MAX_META_VALUE_BYTES)),
+        );
+        let encoded = exact_str.encode().expect("exact ceilings must encode");
+        assert_eq!(MetadataSegment::decode(&encoded).unwrap(), exact_str);
+
+        let exact_bytes = make_file_seg(
+            "b".into(),
+            MetadataValue::Bytes(vec![0xAB; MAX_META_VALUE_BYTES]),
+        );
+        let encoded = exact_bytes
+            .encode()
+            .expect("exact bytes ceiling must encode");
+        assert_eq!(MetadataSegment::decode(&encoded).unwrap(), exact_bytes);
+
+        // One byte past each ceiling is rejected at encode time with ResourceLimit.
+        assert_eq!(
+            make_file_seg(
+                "doc".into(),
+                MetadataValue::String("a".repeat(MAX_META_VALUE_BYTES + 1)),
+            )
+            .encode(),
+            Err(MetadataDecodeError::ResourceLimit)
+        );
+        assert_eq!(
+            make_file_seg(
+                "blob".into(),
+                MetadataValue::Bytes(vec![0xAB; MAX_META_VALUE_BYTES + 1]),
+            )
+            .encode(),
+            Err(MetadataDecodeError::ResourceLimit)
+        );
+        assert_eq!(
+            make_file_seg(
+                "k".repeat(MAX_META_NAME_BYTES + 1),
+                MetadataValue::String("ok".into()),
+            )
+            .encode(),
+            Err(MetadataDecodeError::ResourceLimit)
+        );
+        assert_eq!(
+            make_file_seg("nan".into(), MetadataValue::F64(f64::NAN)).encode(),
+            Err(MetadataDecodeError::NonFiniteFloat)
+        );
+        assert_eq!(
+            make_file_seg("inf".into(), MetadataValue::F64(f64::INFINITY)).encode(),
+            Err(MetadataDecodeError::NonFiniteFloat)
+        );
+
+        // Oversized per-vector record values also fail with ResourceLimit.
+        let oversized_record = MetadataSegment {
+            generation: 1,
+            base_generation: None,
+            full_snapshot: true,
+            schema: vec![MetadataSchemaEntry {
+                field_id: 1,
+                value_type: MetadataType::String,
+                nullable: false,
+                name: "text".into(),
+            }],
+            file_metadata: vec![],
+            records: vec![MetadataRecord {
+                vector_id: 1,
+                operation: MetadataRecordOp::Upsert(vec![(
+                    1,
+                    MetadataValue::String("a".repeat(MAX_META_VALUE_BYTES + 1)),
+                )]),
+            }],
+        };
+        assert_eq!(
+            oversized_record.encode(),
+            Err(MetadataDecodeError::ResourceLimit)
+        );
+
+        // Exceeding MAX_META_FIELDS file_metadata entries fails with ResourceLimit.
+        let too_many_file_entries = MetadataSegment {
+            generation: 1,
+            base_generation: None,
+            full_snapshot: true,
+            schema: vec![],
+            file_metadata: (0..=MAX_META_FIELDS)
+                .map(|i| FileMetadataRecord {
+                    key: alloc::format!("k{i:06}"),
+                    value: MetadataValue::Null,
+                })
+                .collect(),
+            records: vec![],
+        };
+        assert_eq!(
+            too_many_file_entries.encode(),
+            Err(MetadataDecodeError::ResourceLimit)
+        );
     }
 }

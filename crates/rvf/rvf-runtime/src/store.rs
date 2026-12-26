@@ -2993,9 +2993,10 @@ impl RvfStore {
         match metadata {
             IngestMetadata::None => {}
             IngestMetadata::Legacy(entries) => {
-                if entries.iter().any(
-                    |entry| matches!(entry.value, MetadataValue::F64(value) if !value.is_finite()),
-                ) {
+                if entries
+                    .iter()
+                    .any(|entry| !is_valid_runtime_metadata_value(&entry.value))
+                {
                     return Err(err(ErrorCode::InvalidMetadata));
                 }
                 let entries_per_id = entries.len() / batch_ids.len().max(1);
@@ -3030,7 +3031,7 @@ impl RvfStore {
                     let mut field_ids = HashSet::with_capacity(record.fields.len());
                     for field in &record.fields {
                         if !field_ids.insert(field.field_id)
-                            || matches!(field.value, MetadataValue::F64(value) if !value.is_finite())
+                            || !is_valid_runtime_metadata_value(&field.value)
                         {
                             return Err(err(ErrorCode::InvalidMetadata));
                         }
@@ -3126,6 +3127,13 @@ impl RvfStore {
             || self.embedding_compatibility == EmbeddingCompatibility::VectorReadOnly
         {
             return Err(err(ErrorCode::ReadOnly));
+        }
+        if key.len() > rvf_types::metadata::MAX_META_NAME_BYTES
+            || !is_valid_runtime_metadata_value(&value)
+            || (!self.file_metadata.contains_key(&key)
+                && self.file_metadata.len() >= rvf_types::metadata::MAX_META_FIELDS)
+        {
+            return Err(err(ErrorCode::InvalidMetadata));
         }
         let old_file_metadata = self.file_metadata.clone();
         let old_chain = self.metadata_chain;
@@ -4630,6 +4638,15 @@ fn runtime_to_wire(value: &MetadataValue) -> WireMetadataValue {
         MetadataValue::F64(value) => WireMetadataValue::F64(*value),
         MetadataValue::Bool(value) => WireMetadataValue::Bool(*value),
         MetadataValue::DeleteField => WireMetadataValue::DeleteField,
+    }
+}
+
+fn is_valid_runtime_metadata_value(value: &MetadataValue) -> bool {
+    match value {
+        MetadataValue::String(v) => v.len() <= rvf_types::metadata::MAX_META_VALUE_BYTES,
+        MetadataValue::Bytes(v) => v.len() <= rvf_types::metadata::MAX_META_VALUE_BYTES,
+        MetadataValue::F64(v) => v.is_finite(),
+        _ => true,
     }
 }
 
@@ -6861,5 +6878,146 @@ mod tests {
         let filter = reopened.membership_filter().unwrap();
         assert_eq!(filter.to_header().filter_type, 0);
         assert!(filter.contains(1) && filter.contains(2) && !filter.contains(3));
+    }
+
+    #[test]
+    fn file_metadata_rejects_oversized_values_and_keys_without_corrupting_store() {
+        use rvf_types::metadata::{MAX_META_NAME_BYTES, MAX_META_VALUE_BYTES};
+
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("file_metadata_limits.rvf");
+        let mut store = RvfStore::create(
+            &path,
+            RvfOptions {
+                dimension: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let epoch = store.status().current_epoch;
+        let file_size = std::fs::metadata(&path).unwrap().len();
+
+        for (key, value) in [
+            (
+                "doc".to_string(),
+                MetadataValue::String("a".repeat(MAX_META_VALUE_BYTES + 1)),
+            ),
+            (
+                "blob".to_string(),
+                MetadataValue::Bytes(vec![0xAB; MAX_META_VALUE_BYTES + 1]),
+            ),
+            (
+                "k".repeat(MAX_META_NAME_BYTES + 1),
+                MetadataValue::String("ok".into()),
+            ),
+            ("nan".to_string(), MetadataValue::F64(f64::NAN)),
+        ] {
+            let result = store.set_file_metadata(key.clone(), value);
+            assert!(
+                matches!(result, Err(RvfError::Code(ErrorCode::InvalidMetadata))),
+                "expected InvalidMetadata, got {result:?}"
+            );
+            assert!(store.get_file_metadata(&key).is_none());
+            assert_eq!(store.status().current_epoch, epoch);
+            assert_eq!(std::fs::metadata(&path).unwrap().len(), file_size);
+        }
+
+        // Store stays openable after rejected writes.
+        store.close().unwrap();
+        let mut store = RvfStore::open(&path).unwrap();
+        assert_eq!(store.metadata_recovery().dropped_generations, 0);
+
+        // Exact ceilings persist and reopen cleanly, and a subsequent oversized
+        // write does not damage later deltas or compaction.
+        let max_key = "k".repeat(MAX_META_NAME_BYTES);
+        let max_val = "a".repeat(MAX_META_VALUE_BYTES);
+        store
+            .set_file_metadata(max_key.clone(), MetadataValue::String(max_val.clone()))
+            .unwrap();
+        assert!(matches!(
+            store.set_file_metadata(
+                "too_big".into(),
+                MetadataValue::String("x".repeat(MAX_META_VALUE_BYTES + 1)),
+            ),
+            Err(RvfError::Code(ErrorCode::InvalidMetadata))
+        ));
+        store
+            .set_file_metadata("after".into(), MetadataValue::String("ok".into()))
+            .unwrap();
+        store.compact().unwrap();
+        store.close().unwrap();
+
+        let reopened = RvfStore::open_readonly(&path).unwrap();
+        assert_eq!(reopened.metadata_recovery().dropped_generations, 0);
+        assert_eq!(
+            reopened.get_file_metadata(&max_key),
+            Some(&MetadataValue::String(max_val))
+        );
+        assert_eq!(
+            reopened.get_file_metadata("after"),
+            Some(&MetadataValue::String("ok".into()))
+        );
+        assert!(reopened.get_file_metadata("too_big").is_none());
+    }
+
+    #[test]
+    fn ingest_metadata_rejects_oversized_values_before_writing_segments() {
+        use rvf_types::metadata::MAX_META_VALUE_BYTES;
+
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("ingest_metadata_limits.rvf");
+        let mut store = RvfStore::create(
+            &path,
+            RvfOptions {
+                dimension: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let epoch = store.status().current_epoch;
+        let file_size = std::fs::metadata(&path).unwrap().len();
+
+        let oversized_records = store.ingest_batch_with_metadata(
+            &[&[1.0, 0.0]],
+            &[1],
+            &[VectorMetadata {
+                vector_id: 1,
+                fields: vec![MetadataEntry {
+                    field_id: 1,
+                    value: MetadataValue::String("a".repeat(MAX_META_VALUE_BYTES + 1)),
+                }],
+                delete_record: false,
+            }],
+        );
+        assert!(matches!(
+            oversized_records,
+            Err(RvfError::Code(ErrorCode::InvalidMetadata))
+        ));
+        assert_eq!(store.status().current_epoch, epoch);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), file_size);
+        assert!(store.read_all_vectors().is_empty());
+
+        let oversized_legacy = store.ingest_batch(
+            &[&[1.0, 0.0]],
+            &[2],
+            Some(&[MetadataEntry {
+                field_id: 1,
+                value: MetadataValue::Bytes(vec![0xAB; MAX_META_VALUE_BYTES + 1]),
+            }]),
+        );
+        assert!(matches!(
+            oversized_legacy,
+            Err(RvfError::Code(ErrorCode::InvalidMetadata))
+        ));
+        assert_eq!(store.status().current_epoch, epoch);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), file_size);
+        assert!(store.read_all_vectors().is_empty());
+
+        store.close().unwrap();
+        let reopened = RvfStore::open(&path).unwrap();
+        assert_eq!(reopened.tail_recovery().uncommitted_segments, 0);
+        assert!(reopened.read_all_vectors().is_empty());
     }
 }
