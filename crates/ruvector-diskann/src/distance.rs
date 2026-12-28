@@ -733,7 +733,10 @@ mod tests {
         let table = vec![0.1f32, 0.2, 0.3, 0.4];
         // Code past the end of the table, and more subspaces than the table holds.
         assert_eq!(pq_asymmetric_distance(&[200u8], &table, 4), f32::INFINITY);
-        assert_eq!(pq_asymmetric_distance(&[0u8, 1u8], &table, 4), f32::INFINITY);
+        assert_eq!(
+            pq_asymmetric_distance(&[0u8, 1u8], &table, 4),
+            f32::INFINITY
+        );
     }
 }
 
