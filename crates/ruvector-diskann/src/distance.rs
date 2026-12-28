@@ -408,12 +408,22 @@ pub fn wasm_simd128_inner_product(a: &[f32], b: &[f32]) -> f32 {
 }
 
 /// PQ asymmetric distance from precomputed lookup table
+///
+/// A code or subspace outside `table` yields `f32::INFINITY` rather than
+/// reading past the table.
 #[inline]
 pub fn pq_asymmetric_distance(codes: &[u8], table: &[f32], k: usize) -> f32 {
-    // table is flat: table[subspace * 256 + code]
+    // table is flat: table[subspace * k + code]
     let mut dist = 0.0f32;
     for (i, &code) in codes.iter().enumerate() {
-        dist += unsafe { *table.get_unchecked(i * k + code as usize) };
+        let entry = i
+            .checked_mul(k)
+            .and_then(|base| base.checked_add(code as usize))
+            .and_then(|idx| table.get(idx));
+        match entry {
+            Some(d) => dist += *d,
+            None => return f32::INFINITY,
+        }
     }
     dist
 }
@@ -716,6 +726,14 @@ mod tests {
         let codes = vec![1u8, 2u8]; // code 1 from sub0, code 2 from sub1
         let dist = pq_asymmetric_distance(&codes, &table, 4);
         assert!((dist - (0.2 + 0.7)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_pq_flat_table_out_of_range() {
+        let table = vec![0.1f32, 0.2, 0.3, 0.4];
+        // Code past the end of the table, and more subspaces than the table holds.
+        assert_eq!(pq_asymmetric_distance(&[200u8], &table, 4), f32::INFINITY);
+        assert_eq!(pq_asymmetric_distance(&[0u8, 1u8], &table, 4), f32::INFINITY);
     }
 }
 
