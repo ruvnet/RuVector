@@ -1,3 +1,4 @@
+import { building } from "$app/environment";
 import { defaultModel } from "$lib/server/models";
 import type { Timestamps } from "./Timestamps";
 import type { User } from "./User";
@@ -79,7 +80,9 @@ export type SettingsEditable = Omit<Settings, "welcomeModalSeenAt" | "createdAt"
 // TODO: move this to a constant file along with other constants
 export const DEFAULT_SETTINGS = {
 	shareConversationsWithModelAuthors: true,
-	activeModel: defaultModel.id,
+	// Models are not discovered during `vite build` (see $lib/server/models), so there is
+	// no default model while building; at runtime it is always set.
+	activeModel: building ? "" : defaultModel.id,
 	customPrompts: {},
 	multimodalOverrides: {},
 	toolsOverrides: {},

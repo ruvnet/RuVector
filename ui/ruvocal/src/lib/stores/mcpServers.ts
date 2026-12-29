@@ -437,7 +437,11 @@ export async function healthCheckServer(
 /**
  * Health check for WASM MCP server (runs locally)
  */
-async function healthCheckWasmServer(): Promise<{ ready: boolean; tools?: MCPTool[]; error?: string }> {
+async function healthCheckWasmServer(): Promise<{
+	ready: boolean;
+	tools?: MCPTool[];
+	error?: string;
+}> {
 	try {
 		updateServerStatus(WASM_SERVER_ID, "connecting");
 

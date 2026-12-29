@@ -157,7 +157,10 @@ export type ToolGroupName = (typeof TOOL_GROUPS)[number];
 /**
  * Tool group descriptions for UI display
  */
-export const TOOL_GROUP_INFO: Record<ToolGroupName, { name: string; tools: string[]; icon: string }> = {
+export const TOOL_GROUP_INFO: Record<
+	ToolGroupName,
+	{ name: string; tools: string[]; icon: string }
+> = {
 	file: {
 		name: "File Operations",
 		tools: ["read_file", "write_file", "edit_file", "ls", "glob", "grep"],

@@ -20,13 +20,13 @@ Add three optional MCP backends that can be enabled via environment variables. U
 
 ### Backend Configuration
 
-| Backend | Env Toggle | API Key Required | Command | Default |
-|---------|-----------|-----------------|---------|---------|
-| ruvector | `ENABLE_RUVECTOR` | None | `npx ruvector mcp start` | **enabled** |
-| ruflo | `ENABLE_RUFLO` | None | `npx ruflo mcp start` | **enabled** |
-| Claude Code | `ENABLE_CLAUDE_CODE` | `ANTHROPIC_API_KEY` | `claude mcp serve` | disabled |
-| Gemini MCP | `ENABLE_GEMINI_MCP` | `GOOGLE_API_KEY` | `npx gemini-mcp-server` | disabled |
-| Codex | `ENABLE_CODEX` | `OPENAI_API_KEY` | `npx @openai/codex mcp serve` | disabled |
+| Backend     | Env Toggle           | API Key Required    | Command                       | Default     |
+| ----------- | -------------------- | ------------------- | ----------------------------- | ----------- |
+| ruvector    | `ENABLE_RUVECTOR`    | None                | `npx ruvector mcp start`      | **enabled** |
+| ruflo       | `ENABLE_RUFLO`       | None                | `npx ruflo mcp start`         | **enabled** |
+| Claude Code | `ENABLE_CLAUDE_CODE` | `ANTHROPIC_API_KEY` | `claude mcp serve`            | disabled    |
+| Gemini MCP  | `ENABLE_GEMINI_MCP`  | `GOOGLE_API_KEY`    | `npx gemini-mcp-server`       | disabled    |
+| Codex       | `ENABLE_CODEX`       | `OPENAI_API_KEY`    | `npx @openai/codex mcp serve` | disabled    |
 
 ### Architecture
 
@@ -82,30 +82,33 @@ OPENAI_API_KEY=sk-...      # already set for OpenAI models
 
 ### Resource Impact
 
-| Backend | Memory | CPU | Startup Time |
-|---------|--------|-----|-------------|
-| ruvector | ~30MB | Low | ~3s |
-| ruflo | ~50MB | Low | ~5s |
-| Claude Code | ~100MB | Medium | ~5s |
-| Gemini MCP | ~40MB | Low | ~4s |
-| Codex | ~80MB | Medium | ~5s |
+| Backend     | Memory | CPU    | Startup Time |
+| ----------- | ------ | ------ | ------------ |
+| ruvector    | ~30MB  | Low    | ~3s          |
+| ruflo       | ~50MB  | Low    | ~5s          |
+| Claude Code | ~100MB | Medium | ~5s          |
+| Gemini MCP  | ~40MB  | Low    | ~4s          |
+| Codex       | ~80MB  | Medium | ~5s          |
 
 With all 5 backends enabled, the bridge container needs ~800MB memory.
 
 ## Consequences
 
 ### Positive
+
 - Users can access Claude, Gemini, and Codex capabilities directly from HF Chat UI
 - Single `/mcp` endpoint — no client-side config changes
 - Opt-in model keeps default resource usage low
 - API keys shared with the chat proxy (no additional secrets needed for Gemini/OpenAI)
 
 ### Negative
+
 - Claude Code requires `@anthropic-ai/claude-code` installed (large package)
 - Each optional backend adds ~40-100MB memory when enabled
 - More child processes to manage in the container
 
 ### Mitigations
+
 - Backends pre-installed in Docker image for fast startup
 - Disabled by default — only started when explicitly enabled
 - Health endpoint reports backend status for debugging

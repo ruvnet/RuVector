@@ -20,7 +20,10 @@ export async function getClient(server: McpServerConfig, signal?: AbortSignal): 
 		// Verify the cached client is still alive by checking transport state
 		try {
 			// If the transport is closed/errored, evict and reconnect
-			if ((existing as unknown as { _transport?: { readyState?: number } })._transport?.readyState === 2) {
+			if (
+				(existing as unknown as { _transport?: { readyState?: number } })._transport?.readyState ===
+				2
+			) {
 				pool.delete(key);
 			} else {
 				return existing;

@@ -26,7 +26,9 @@
 		<Logo classNames="size-12 md:size-20 mr-0.5 animate-in" />
 		<span class="rv-title">{publicConfig.PUBLIC_APP_NAME}</span>
 		<!-- Quantum dots floating over "lo" -->
-		<span class="pointer-events-none absolute right-[-4px] top-[-2px] flex gap-[4px] md:right-[-6px] md:top-[-4px] md:gap-[5px]">
+		<span
+			class="pointer-events-none absolute right-[-4px] top-[-2px] flex gap-[4px] md:right-[-6px] md:top-[-4px] md:gap-[5px]"
+		>
 			<span class="quantum-dot qd1"></span>
 			<span class="quantum-dot qd2"></span>
 			<span class="quantum-dot qd3"></span>
@@ -105,15 +107,25 @@
 		filter: drop-shadow(0 0 20px rgba(232, 166, 52, 0.15));
 	}
 
-	.animate-in {
-		animation: pixelIn 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
-	}
-
 	@keyframes pixelIn {
-		0% { filter: blur(8px); opacity: 0; transform: scale(1.1); }
-		30% { filter: blur(4px); opacity: 0.5; }
-		60% { filter: blur(1px); opacity: 0.8; }
-		100% { filter: blur(0); opacity: 1; transform: scale(1); }
+		0% {
+			filter: blur(8px);
+			opacity: 0;
+			transform: scale(1.1);
+		}
+		30% {
+			filter: blur(4px);
+			opacity: 0.5;
+		}
+		60% {
+			filter: blur(1px);
+			opacity: 0.8;
+		}
+		100% {
+			filter: blur(0);
+			opacity: 1;
+			transform: scale(1);
+		}
 	}
 
 	.quantum-dot {
@@ -144,7 +156,14 @@
 		animation: qdot 2.2s ease-in-out infinite 0.7s;
 	}
 	@keyframes qdot {
-		0%, 100% { transform: translateY(0); opacity: 0.4; }
-		50% { transform: translateY(-5px); opacity: 1; }
+		0%,
+		100% {
+			transform: translateY(0);
+			opacity: 0.4;
+		}
+		50% {
+			transform: translateY(-5px);
+			opacity: 1;
+		}
 	}
 </style>

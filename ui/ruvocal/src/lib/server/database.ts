@@ -28,12 +28,7 @@ import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import { existsSync, mkdirSync } from "fs";
 
-import {
-	RvfCollection,
-	RvfGridFSBucket,
-	initRvfStore,
-	flushToDisk,
-} from "./database/rvf";
+import { RvfCollection, RvfGridFSBucket, initRvfStore, flushToDisk } from "./database/rvf";
 
 export const CONVERSATION_STATS_COLLECTION = "conversations.stats";
 
@@ -43,8 +38,7 @@ export class Database {
 
 	private async init() {
 		const dbFolder =
-			process.env.RVF_DB_PATH ||
-			join(dirname(fileURLToPath(import.meta.url)), "../../../db");
+			process.env.RVF_DB_PATH || join(dirname(fileURLToPath(import.meta.url)), "../../../db");
 
 		if (!existsSync(dbFolder)) {
 			mkdirSync(dbFolder, { recursive: true });

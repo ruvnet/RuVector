@@ -11,6 +11,8 @@
 
 	let { models, currentModel }: Props = $props();
 
+	// Initial selection only; the user changes it from the select.
+	// svelte-ignore state_referenced_locally
 	let selectedModelId = $state(
 		models.map((m) => m.id).includes(currentModel.id) ? currentModel.id : models[0].id
 	);

@@ -2,7 +2,6 @@
 	import { onMount } from "svelte";
 	import {
 		allMcpServers,
-		selectedServerIds,
 		healthCheckServer,
 		loadWasmTemplate,
 		getWasmGalleryTemplates,
@@ -34,7 +33,6 @@
 
 	// Get WASM server from MCP servers
 	const wasmServer = $derived($allMcpServers.find((s) => s.id === WASM_SERVER_ID));
-	const isWasmEnabled = $derived($selectedServerIds.has(WASM_SERVER_ID));
 	const activeTemplateId = $derived(wasmServer?.wasmTemplateId);
 	const activeTemplateName = $derived(wasmServer?.wasmTemplateName);
 
@@ -133,22 +131,22 @@
 	});
 </script>
 
-<div class="flex flex-col h-full bg-gray-50 dark:bg-gray-900">
+<div class="flex h-full flex-col bg-gray-50 dark:bg-gray-900">
 	<!-- Header -->
-	<div class="p-4 border-b border-gray-200 dark:border-gray-700">
-		<div class="flex items-center justify-between mb-3">
+	<div class="border-b border-gray-200 p-4 dark:border-gray-700">
+		<div class="mb-3 flex items-center justify-between">
 			<h2 class="text-lg font-semibold text-gray-900 dark:text-white">RVF Agent Gallery</h2>
 			{#if wasmServer}
 				<div class="flex items-center gap-2">
 					<span
-						class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium
+						class="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium
                         {wasmServer.status === 'connected'
-							? 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200'
+							? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
 							: wasmServer.status === 'connecting'
-								? 'bg-yellow-100 dark:bg-yellow-900 text-yellow-800 dark:text-yellow-200'
+								? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200'
 								: wasmServer.status === 'error'
-									? 'bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200'
-									: 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200'}"
+									? 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
+									: 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200'}"
 					>
 						{wasmServer.status === "connected" ? "WASM Ready" : wasmServer.status || "Disconnected"}
 					</span>
@@ -166,7 +164,7 @@
 		{#if $wasmLoading}
 			<div class="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
 				<div
-					class="w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"
+					class="h-4 w-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent"
 				></div>
 				Loading WASM module...
 			</div>
@@ -178,15 +176,15 @@
 			<!-- Search -->
 			<div class="relative">
 				<IconSearch
-					class="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400"
+					class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 transform text-gray-400"
 				/>
 				<input
 					type="text"
 					placeholder="Search templates..."
 					bind:value={searchQuery}
-					class="w-full pl-10 pr-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg
-                       bg-white dark:bg-gray-800 text-gray-900 dark:text-white
-                       focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+					class="w-full rounded-lg border border-gray-300 bg-white py-2 pl-10 pr-4
+                       text-gray-900 focus:border-transparent focus:ring-2 focus:ring-blue-500
+                       dark:border-gray-600 dark:bg-gray-800 dark:text-white"
 				/>
 			</div>
 
@@ -195,9 +193,9 @@
 				<div class="mt-3 flex items-center gap-2">
 					<span class="text-xs text-gray-500 dark:text-gray-400">Active:</span>
 					<span
-						class="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200 text-xs font-medium"
+						class="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-1 text-xs font-medium text-green-800 dark:bg-green-900 dark:text-green-200"
 					>
-						<IconCheckmark class="w-3 h-3" />
+						<IconCheckmark class="h-3 w-3" />
 						{activeTemplateName}
 					</span>
 					{#if wasmServer?.tools?.length}
@@ -212,23 +210,23 @@
 
 	{#if $wasmLoaded}
 		<!-- Categories -->
-		<div class="p-4 border-b border-gray-200 dark:border-gray-700">
+		<div class="border-b border-gray-200 p-4 dark:border-gray-700">
 			<div class="flex flex-wrap gap-2">
 				<button
-					class="px-3 py-1.5 rounded-full text-xs font-medium transition-colors
+					class="rounded-full px-3 py-1.5 text-xs font-medium transition-colors
                        {selectedCategory === null
 						? 'bg-blue-500 text-white'
-						: 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600'}"
+						: 'bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'}"
 					onclick={() => (selectedCategory = null)}
 				>
 					All ({templates.length})
 				</button>
 				{#each Object.entries(categories) as [category, count]}
 					<button
-						class="px-3 py-1.5 rounded-full text-xs font-medium transition-colors
+						class="rounded-full px-3 py-1.5 text-xs font-medium transition-colors
                            {selectedCategory === category
 							? 'bg-blue-500 text-white'
-							: 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600'}"
+							: 'bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'}"
 						onclick={() => (selectedCategory = category)}
 					>
 						{category} ({count})
@@ -238,45 +236,45 @@
 		</div>
 
 		<!-- Templates List -->
-		<div class="flex-1 overflow-y-auto p-4 space-y-3">
+		<div class="flex-1 space-y-3 overflow-y-auto p-4">
 			{#each getFilteredTemplates() as template (template.id)}
 				{@const CategoryIcon = getCategoryIcon(template.category)}
 				<div
-					class="p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700
-                       hover:border-blue-300 dark:hover:border-blue-600 transition-colors"
+					class="rounded-lg border border-gray-200 bg-white p-4 transition-colors hover:border-blue-300
+                       dark:border-gray-700 dark:bg-gray-800 dark:hover:border-blue-600"
 				>
 					<div class="flex items-start gap-3">
 						<!-- Category Icon -->
 						<div
-							class="flex-shrink-0 w-10 h-10 rounded-lg {getCategoryColor(
+							class="h-10 w-10 flex-shrink-0 rounded-lg {getCategoryColor(
 								template.category
 							)} flex items-center justify-center"
 						>
-							<CategoryIcon class="w-5 h-5 text-white" />
+							<CategoryIcon class="h-5 w-5 text-white" />
 						</div>
 
 						<!-- Content -->
-						<div class="flex-1 min-w-0">
+						<div class="min-w-0 flex-1">
 							<div class="flex items-center gap-2">
-								<h3 class="font-medium text-gray-900 dark:text-white truncate">
+								<h3 class="truncate font-medium text-gray-900 dark:text-white">
 									{template.name}
 								</h3>
 								{#if template.builtin}
 									<span
-										class="px-1.5 py-0.5 rounded text-xs bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300"
+										class="rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-700 dark:bg-blue-900 dark:text-blue-300"
 									>
 										Built-in
 									</span>
 								{/if}
 								{#if activeTemplateId === template.id}
 									<span
-										class="px-1.5 py-0.5 rounded text-xs bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300"
+										class="rounded bg-green-100 px-1.5 py-0.5 text-xs text-green-700 dark:bg-green-900 dark:text-green-300"
 									>
 										Active
 									</span>
 								{/if}
 							</div>
-							<p class="mt-1 text-sm text-gray-500 dark:text-gray-400 line-clamp-2">
+							<p class="mt-1 line-clamp-2 text-sm text-gray-500 dark:text-gray-400">
 								{template.description}
 							</p>
 
@@ -284,7 +282,7 @@
 							<div class="mt-2 flex flex-wrap gap-1">
 								{#each template.tags.slice(0, 4) as tag}
 									<span
-										class="px-2 py-0.5 rounded text-xs bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
+										class="rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300"
 									>
 										{tag}
 									</span>
@@ -314,17 +312,17 @@
 						</div>
 
 						<!-- Actions -->
-						<div class="flex-shrink-0 flex flex-col gap-2">
+						<div class="flex flex-shrink-0 flex-col gap-2">
 							<button
 								onclick={() => handleLoadTemplate(template.id)}
 								disabled={loading || activeTemplateId === template.id}
-								class="px-3 py-1.5 rounded text-xs font-medium transition-colors
+								class="rounded px-3 py-1.5 text-xs font-medium transition-colors
                                {activeTemplateId === template.id
-									? 'bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 cursor-default'
-									: 'bg-blue-500 hover:bg-blue-600 text-white'}"
+									? 'cursor-default bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300'
+									: 'bg-blue-500 text-white hover:bg-blue-600'}"
 							>
 								{#if activeTemplateId === template.id}
-									<IconCheckmark class="w-3 h-3 inline" />
+									<IconCheckmark class="inline h-3 w-3" />
 									Loaded
 								{:else}
 									Load
@@ -333,11 +331,11 @@
 							<button
 								onclick={() => handleSaveRvf(template.id)}
 								disabled={loading}
-								class="px-3 py-1.5 rounded text-xs font-medium bg-gray-100 dark:bg-gray-700
-                               text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
+								class="rounded bg-gray-100 px-3 py-1.5 text-xs font-medium text-gray-700
+                               transition-colors hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
 								title="Save as RVF container"
 							>
-								<IconDownload class="w-3 h-3 inline" />
+								<IconDownload class="inline h-3 w-3" />
 								RVF
 							</button>
 						</div>

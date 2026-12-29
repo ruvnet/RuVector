@@ -35,7 +35,7 @@ async function rawSseHealthCheck(
 
 		// 2. Read until we get the endpoint event
 		let messageEndpoint = "";
-		while (true) {
+		for (;;) {
 			const { done, value } = await reader.read();
 			if (done) break;
 			buffer += decoder.decode(value, { stream: true });
@@ -80,7 +80,7 @@ async function rawSseHealthCheck(
 		// 4. Read initialize response from SSE stream
 		buffer = "";
 		let initResult = "";
-		while (true) {
+		for (;;) {
 			const { done, value } = await reader.read();
 			if (done) break;
 			buffer += decoder.decode(value, { stream: true });
@@ -118,7 +118,7 @@ async function rawSseHealthCheck(
 		// 7. Read tools response from SSE stream
 		buffer = "";
 		let toolsResult = "";
-		while (true) {
+		for (;;) {
 			const { done, value } = await reader.read();
 			if (done) break;
 			buffer += decoder.decode(value, { stream: true });
@@ -305,7 +305,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		} catch (error) {
 			httpError = error instanceof Error ? error : new Error(String(error));
 			lastError = httpError;
-			logger.warn(lastError.message, "Streamable HTTP failed, trying SSE transport...");
+			logger.warn({ err: lastError.message }, "Streamable HTTP failed, trying SSE transport...");
 
 			// Close failed client
 			try {
@@ -357,8 +357,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 					clearTimeout(timeoutId);
 					return res;
 				}
-			} catch (sdkSseError) {
-				try { await client?.close(); } catch { /* ignore */ }
+			} catch {
+				try {
+					await client?.close();
+				} catch {
+					/* ignore */
+				}
 			}
 
 			// Both SSE approaches failed

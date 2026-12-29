@@ -10,10 +10,10 @@ The MCP bridge initially shipped with 3 built-in tools (search, web_research, sy
 
 ### Tool Inventory
 
-| Backend | Tools | Categories |
-|---------|-------|------------|
-| **ruvector** | 10 | Intelligence (hooks_stats, hooks_route, hooks_remember, hooks_recall, hooks_init, hooks_pretrain, hooks_build_agents, hooks_verify, hooks_doctor, hooks_export) |
-| **ruflo** | 205+ | Agent (7), Swarm (4), Memory (7), Config (6), Hooks (40+), Task (6), Session (5), Hive-mind (9), Workflow (9), Analyze (4), Progress (4), AIDefence (6), AgentDB (14+) |
+| Backend      | Tools | Categories                                                                                                                                                             |
+| ------------ | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **ruvector** | 10    | Intelligence (hooks_stats, hooks_route, hooks_remember, hooks_recall, hooks_init, hooks_pretrain, hooks_build_agents, hooks_verify, hooks_doctor, hooks_export)        |
+| **ruflo**    | 205+  | Agent (7), Swarm (4), Memory (7), Config (6), Hooks (40+), Task (6), Session (5), Hive-mind (9), Workflow (9), Analyze (4), Progress (4), AIDefence (6), AgentDB (14+) |
 
 ## Decision
 
@@ -63,6 +63,7 @@ Integrate ruvector and ruflo as **stdio MCP child processes** spawned by the bri
 ### StdioMcpClient
 
 A reusable client class that:
+
 - Spawns a child process with the MCP server command
 - Sends JSON-RPC messages over stdin, reads responses from stdout
 - Manages pending request map with UUID correlation IDs
@@ -89,17 +90,20 @@ ENABLE_RUFLO=true       # default: true
 ## Consequences
 
 ### Positive
+
 - 215+ tools available from HF Chat UI without separate MCP server management
 - Single `/mcp` endpoint — no client-side config changes needed
 - Built-in tools work even if backends fail to start
 - Namespacing prevents tool name collisions
 
 ### Negative
+
 - Additional memory/CPU for child processes (~50MB each)
 - First request may be slow while npx resolves packages
 - Backend stderr goes to bridge logs (noisy)
 
 ### Mitigations
+
 - Backends are optional (env toggle)
 - npx caches packages after first run
 - Startup is non-blocking

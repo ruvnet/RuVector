@@ -63,6 +63,8 @@
 		{#if duration !== Infinity}
 			<div class="flex items-center gap-2">
 				<span class="text-xs">{format(time)}</span>
+				<!-- Pointer-only scrub bar; the play/pause button is the keyboard control. -->
+				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<div
 					class="relative h-2 flex-1 rounded-full bg-gray-200 dark:bg-gray-700"
 					onpointerdown={() => {

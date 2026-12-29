@@ -61,7 +61,15 @@
 	}
 </script>
 
-<Modal width={currentView === "list" ? "w-[800px]" : currentView === "gallery" ? "w-[700px]" : "w-[600px]"} {onclose} closeButton>
+<Modal
+	width={currentView === "list"
+		? "w-[800px]"
+		: currentView === "gallery"
+			? "w-[700px]"
+			: "w-[600px]"}
+	{onclose}
+	closeButton
+>
 	<div class="p-6">
 		<!-- Header -->
 		<div class="mb-6">
@@ -227,8 +235,12 @@
 				</div>
 
 				<!-- rvAgent Quick Reference -->
-				<div class="rounded-lg border border-gold-200 bg-gold-50/50 p-4 dark:border-gold-800/30 dark:bg-gold-900/10">
-					<h4 class="mb-2 flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-gray-100">
+				<div
+					class="rounded-lg border border-gold-200 bg-gold-50/50 p-4 dark:border-gold-800/30 dark:bg-gold-900/10"
+				>
+					<h4
+						class="mb-2 flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-gray-100"
+					>
 						<IconRocket class="size-4 text-gold-600 dark:text-gold-400" />
 						rvAgent MCP Server
 					</h4>
@@ -236,10 +248,13 @@
 						Start the rvAgent MCP server to access 46+ AI agent tools:
 					</p>
 					<div class="rounded bg-gray-900 p-2 dark:bg-gray-950">
-						<code class="text-xs text-green-400">rvagent-mcp --transport sse --port 9000 --all</code>
+						<code class="text-xs text-green-400">rvagent-mcp --transport sse --port 9000 --all</code
+						>
 					</div>
 					<p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-						Use <code class="rounded bg-gray-200 px-1 dark:bg-gray-700">--groups file,shell,memory</code> to expose specific tool groups.
+						Use <code class="rounded bg-gray-200 px-1 dark:bg-gray-700"
+							>--groups file,shell,memory</code
+						> to expose specific tool groups.
 					</p>
 				</div>
 

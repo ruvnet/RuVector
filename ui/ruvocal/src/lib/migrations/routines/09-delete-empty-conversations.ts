@@ -1,6 +1,7 @@
 import type { Migration } from ".";
 import { collections } from "$lib/server/database";
-import { Collection, FindCursor, ObjectId } from "mongodb";
+import { ObjectId } from "mongodb";
+import type { Collection, FindCursor } from "$lib/server/database/rvf";
 import { logger } from "$lib/server/logger";
 import type { Conversation } from "$lib/types/Conversation";
 

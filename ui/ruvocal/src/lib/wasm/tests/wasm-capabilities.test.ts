@@ -5,7 +5,7 @@
  * Run with: npx vitest run src/lib/wasm/tests/wasm-capabilities.test.ts
  */
 
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
 
 // Mock browser environment
 vi.mock("$app/environment", () => ({
@@ -391,7 +391,9 @@ describe("WASM MCP Server Capabilities", () => {
 		it("should validate crypto.randomUUID availability", () => {
 			// crypto.randomUUID should be available in modern browsers
 			const uuid = crypto.randomUUID();
-			expect(uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+			expect(uuid).toMatch(
+				/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+			);
 		});
 	});
 

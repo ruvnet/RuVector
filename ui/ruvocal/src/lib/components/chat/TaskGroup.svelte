@@ -60,7 +60,9 @@
 		</span>
 
 		{#if loading && !allDone}
-			<span class="inline-block size-3 animate-spin rounded-full border-2 border-gold-400 border-t-transparent"></span>
+			<span
+				class="inline-block size-3 animate-spin rounded-full border-2 border-gold-400 border-t-transparent"
+			></span>
 			<span>Running {tools.length} tool{tools.length > 1 ? "s" : ""} in parallel...</span>
 		{:else if allDone}
 			<span>Step {step} — {tools.length} tool{tools.length > 1 ? "s" : ""} completed</span>
@@ -77,11 +79,7 @@
 	{#if !isCollapsed}
 		<div class="space-y-1 px-2 pb-2">
 			{#each tools as tool, i}
-				<ToolUpdate
-					tool={tool.updates}
-					{loading}
-					hasNext={i < tools.length - 1}
-				/>
+				<ToolUpdate tool={tool.updates} {loading} hasNext={i < tools.length - 1} />
 			{/each}
 		</div>
 	{/if}

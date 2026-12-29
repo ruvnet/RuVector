@@ -36,7 +36,7 @@ const defaultState: AutopilotState = {
 	pauseReason: null,
 };
 
-let state = $state<AutopilotState>({ ...defaultState });
+const state = $state<AutopilotState>({ ...defaultState });
 
 let autopilotWorker: Worker | null = null;
 let detailWorker: Worker | null = null;
@@ -151,7 +151,7 @@ export function useAutopilot() {
 			return new Promise((resolve, reject) => {
 				detailCallbacks.set(detailToken, (content, error) => {
 					if (error) reject(new Error(error));
-					else resolve(content!);
+					else resolve(content as string);
 				});
 				detailWorker?.postMessage({ type: "fetch", detailToken, bridgeUrl });
 			});

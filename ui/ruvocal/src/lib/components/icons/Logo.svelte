@@ -32,13 +32,26 @@
 	</defs>
 
 	<!-- RuVector stylized "R" with vector arrow -->
-	<path class="rv-main" d="M8 6 L8 26 M8 6 L18 6 Q24 6 24 12 Q24 16 20 17 L8 17 M18 17 L26 26"
-		stroke="url(#rv-gold-grad)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+	<path
+		class="rv-main"
+		d="M8 6 L8 26 M8 6 L18 6 Q24 6 24 12 Q24 16 20 17 L8 17 M18 17 L26 26"
+		stroke="url(#rv-gold-grad)"
+		stroke-width="2.5"
+		stroke-linecap="round"
+		stroke-linejoin="round"
+		fill="none"
+	/>
 
 	<!-- Accent vector lines -->
-	<path class="rv-accent a1" d="M22 22 L26 26 L22 26"
-		stroke="url(#rv-gold-dim)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none" />
-
+	<path
+		class="rv-accent a1"
+		d="M22 22 L26 26 L22 26"
+		stroke="url(#rv-gold-dim)"
+		stroke-width="1.5"
+		stroke-linecap="round"
+		stroke-linejoin="round"
+		fill="none"
+	/>
 </svg>
 
 <style>
@@ -53,8 +66,13 @@
 	}
 
 	@keyframes arrow-pulse {
-		0%, 100% { opacity: 0.6; }
-		50% { opacity: 1; }
+		0%,
+		100% {
+			opacity: 0.6;
+		}
+		50% {
+			opacity: 1;
+		}
 	}
 
 	:global(.dark) .rv-main {

@@ -12,7 +12,28 @@
 	let animationFrame: number;
 
 	// Mathematical glyphs for Foundation aesthetic
-	const GLYPHS = ['∑', '∫', '∂', '∞', '∇', 'Δ', 'Ψ', 'Ω', 'π', 'λ', 'θ', 'φ', 'ξ', '∈', '∀', '∃', '⊕', '⊗', '≡', '≈'];
+	const GLYPHS = [
+		"∑",
+		"∫",
+		"∂",
+		"∞",
+		"∇",
+		"Δ",
+		"Ψ",
+		"Ω",
+		"π",
+		"λ",
+		"θ",
+		"φ",
+		"ξ",
+		"∈",
+		"∀",
+		"∃",
+		"⊕",
+		"⊗",
+		"≡",
+		"≈",
+	];
 
 	interface Particle {
 		x: number;
@@ -97,13 +118,13 @@
 		time += 0.008;
 
 		// Update particles
-		particles.forEach((p, i) => {
+		particles.forEach((p) => {
 			// Mouse influence
 			const dx = mouseX * width - p.x;
 			const dy = mouseY * height - p.y;
 			const dist = Math.sqrt(dx * dx + dy * dy);
 			if (dist < 200) {
-				const force = (200 - dist) / 200 * 0.02;
+				const force = ((200 - dist) / 200) * 0.02;
 				p.vx += dx * force * 0.01;
 				p.vy += dy * force * 0.01;
 			}
@@ -223,11 +244,7 @@
 	});
 </script>
 
-<canvas
-	bind:this={canvas}
-	class="foundation-bg"
-	style="opacity: {opacity}"
-></canvas>
+<canvas bind:this={canvas} class="foundation-bg" style="opacity: {opacity}"></canvas>
 
 <style>
 	.foundation-bg {

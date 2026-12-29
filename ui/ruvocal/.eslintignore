@@ -11,3 +11,6 @@ node_modules
 pnpm-lock.yaml
 package-lock.json
 yarn.lock
+
+# Generated wasm-bindgen output (rebuilt from crates/, not hand-edited)
+/static/wasm

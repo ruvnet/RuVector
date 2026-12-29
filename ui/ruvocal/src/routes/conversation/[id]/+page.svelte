@@ -16,7 +16,7 @@
 	import { addSibling } from "$lib/utils/tree/addSibling";
 	import { fetchMessageUpdates, resolveStreamingMode } from "$lib/utils/messageUpdates";
 	import { useSettingsStore } from "$lib/stores/settings.js";
-	import { enabledServers, WASM_SERVER_ID } from "$lib/stores/mcpServers";
+	import { enabledServers } from "$lib/stores/mcpServers";
 	import { browser } from "$app/environment";
 	import {
 		addBackgroundGeneration,
@@ -217,7 +217,9 @@
 			const streamingMode = resolveStreamingMode($settings);
 
 			// DEBUG: Log enabled servers and WASM tools
-			const wasmServersWithTools = $enabledServers.filter((s) => s.type === "wasm" && s.tools?.length);
+			const wasmServersWithTools = $enabledServers.filter(
+				(s) => s.type === "wasm" && s.tools?.length
+			);
 			const wasmToolsList = wasmServersWithTools.flatMap((s) =>
 				(s.tools ?? []).map((t) => ({
 					name: t.name,
@@ -227,7 +229,10 @@
 				}))
 			);
 			console.log("[DEBUG] enabledServers:", $enabledServers);
-			console.log("[DEBUG] WASM servers:", $enabledServers.filter((s) => s.type === "wasm"));
+			console.log(
+				"[DEBUG] WASM servers:",
+				$enabledServers.filter((s) => s.type === "wasm")
+			);
 			console.log("[DEBUG] WASM servers with tools:", wasmServersWithTools);
 			console.log("[DEBUG] WASM tools to send:", wasmToolsList);
 
@@ -525,7 +530,7 @@
 	});
 
 	$effect(() => {
-		page.params.id;
+		void page.params.id; // re-run when the conversation changes
 		stopRequested = false;
 	});
 

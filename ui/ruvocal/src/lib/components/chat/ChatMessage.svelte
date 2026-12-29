@@ -310,7 +310,8 @@
 					{@const nextBlock = blocks[blockIndex + 1]}
 					{@const nextBlockHasThink =
 						nextBlock?.type === "text" && THINK_BLOCK_TEST_REGEX.test(nextBlock.content)}
-					{@const nextIsLinkable = nextBlock?.type === "tool" || nextBlock?.type === "taskgroup" || nextBlockHasThink}
+					{@const nextIsLinkable =
+						nextBlock?.type === "tool" || nextBlock?.type === "taskgroup" || nextBlockHasThink}
 					{#if block.type === "taskgroup"}
 						<div data-exclude-from-copy class="has-[+.prose]:mb-3 [.prose+&]:mt-4">
 							<TaskGroup step={block.step} tools={block.tools} {loading} />
@@ -336,7 +337,10 @@
 									{@const openTagLen = tagName.length + 2}
 									{@const closeTag = `</${tagName}>`}
 									{@const isClosed = part.endsWith(closeTag)}
-									{@const thinkContent = part.slice(openTagLen, isClosed ? -(closeTag.length) : undefined)}
+									{@const thinkContent = part.slice(
+										openTagLen,
+										isClosed ? -closeTag.length : undefined
+									)}
 
 									<OpenReasoningResults
 										content={thinkContent}

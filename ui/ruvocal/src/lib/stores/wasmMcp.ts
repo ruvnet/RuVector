@@ -6,7 +6,7 @@
 
 import { writable, derived, get } from "svelte/store";
 import { browser } from "$app/environment";
-import { loadWasm, isWasmLoaded, getWasm } from "$lib/wasm";
+import { loadWasm } from "$lib/wasm";
 import type { WasmMcpServer, WasmGallery, GalleryTemplate, SearchResult } from "$lib/wasm";
 import * as idb from "$lib/wasm/idb";
 
@@ -176,10 +176,7 @@ export async function callMcp(method: string, params?: unknown): Promise<JsonRpc
 	// Persist file changes to IndexedDB
 	if (method === "tools/call" && response.result) {
 		const toolParams = params as { name: string; arguments?: Record<string, unknown> };
-		if (
-			["write_file", "edit_file", "delete_file"].includes(toolParams.name) &&
-			!response.error
-		) {
+		if (["write_file", "edit_file", "delete_file"].includes(toolParams.name) && !response.error) {
 			await syncToIndexedDB(state.mcpServer);
 		}
 	}
@@ -215,7 +212,9 @@ export async function listTools(): Promise<
 		return [];
 	}
 
-	const result = response.result as { tools: Array<{ name: string; description: string; inputSchema: unknown }> };
+	const result = response.result as {
+		tools: Array<{ name: string; description: string; inputSchema: unknown }>;
+	};
 	return result.tools || [];
 }
 

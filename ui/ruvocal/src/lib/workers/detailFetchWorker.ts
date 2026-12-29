@@ -40,13 +40,14 @@ self.onmessage = async (e: MessageEvent<DetailWorkerIncoming>) => {
 
 	if (msg.type === "fetch" || msg.type === "prefetch") {
 		// Check cache first
-		if (cache.has(msg.detailToken)) {
+		const cached = cache.get(msg.detailToken);
+		if (cached !== undefined) {
 			touchAccess(msg.detailToken);
 			if (msg.type === "fetch") {
 				const out: DetailWorkerOutgoing = {
 					type: "detail",
 					detailToken: msg.detailToken,
-					content: cache.get(msg.detailToken)!,
+					content: cached,
 				};
 				self.postMessage(out);
 			}

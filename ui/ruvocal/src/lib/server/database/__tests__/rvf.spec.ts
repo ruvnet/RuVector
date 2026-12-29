@@ -13,6 +13,7 @@ import { existsSync, unlinkSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import { randomUUID } from "crypto";
+import { once } from "events";
 
 // ---------------------------------------------------------------------------
 // Test helpers
@@ -52,8 +53,8 @@ describe("RvfCollection CRUD", () => {
 
 		const found = await coll.findOne({ name: "Alice" });
 		expect(found).not.toBeNull();
-		expect(found!.name).toBe("Alice");
-		expect(found!.age).toBe(30);
+		expect(found?.name).toBe("Alice");
+		expect(found?.age).toBe(30);
 	});
 
 	it("insertMany and find with toArray", async () => {
@@ -76,21 +77,17 @@ describe("RvfCollection CRUD", () => {
 		expect(result.modifiedCount).toBe(1);
 
 		const updated = await coll.findOne({ name: "Eve" });
-		expect(updated!.age).toBe(23);
+		expect(updated?.age).toBe(23);
 	});
 
 	it("updateOne with upsert", async () => {
 		const coll = new RvfCollection<TestDoc>("test_upsert");
-		const result = await coll.updateOne(
-			{ name: "Frank" },
-			{ $set: { age: 40 } },
-			{ upsert: true }
-		);
+		const result = await coll.updateOne({ name: "Frank" }, { $set: { age: 40 } }, { upsert: true });
 		expect(result.upsertedCount).toBe(1);
 
 		const found = await coll.findOne({ name: "Frank" });
 		expect(found).not.toBeNull();
-		expect(found!.age).toBe(40);
+		expect(found?.age).toBe(40);
 	});
 
 	it("updateOne with $setOnInsert during upsert", async () => {
@@ -102,7 +99,7 @@ describe("RvfCollection CRUD", () => {
 		);
 
 		const found = await coll.findOne({ name: "Grace" });
-		expect(found!.tags).toEqual(["new"]);
+		expect(found?.tags).toEqual(["new"]);
 	});
 
 	it("updateMany", async () => {
@@ -175,7 +172,7 @@ describe("RvfCollection CRUD", () => {
 			{ returnDocument: "after" }
 		);
 		expect(result.value).not.toBeNull();
-		expect(result.value!.age).toBe(46);
+		expect(result.value?.age).toBe(46);
 	});
 
 	it("findOneAndDelete", async () => {
@@ -184,7 +181,7 @@ describe("RvfCollection CRUD", () => {
 
 		const result = await coll.findOneAndDelete({ name: "Ivan" });
 		expect(result.value).not.toBeNull();
-		expect(result.value!.name).toBe("Ivan");
+		expect(result.value?.name).toBe("Ivan");
 		expect(await coll.countDocuments({})).toBe(0);
 	});
 
@@ -200,8 +197,8 @@ describe("RvfCollection CRUD", () => {
 			{ updateOne: { filter: { name: "B" }, update: { $set: { age: 20 } } } },
 		]);
 
-		expect((await coll.findOne({ name: "A" }))!.age).toBe(10);
-		expect((await coll.findOne({ name: "B" }))!.age).toBe(20);
+		expect((await coll.findOne({ name: "A" }))?.age).toBe(10);
+		expect((await coll.findOne({ name: "B" }))?.age).toBe(20);
 	});
 });
 
@@ -248,10 +245,7 @@ describe("Query operators", () => {
 
 	it("$exists", async () => {
 		const coll = new RvfCollection<TestDoc>("test_exists");
-		await coll.insertMany([
-			{ name: "A", tags: ["x"] },
-			{ name: "B" },
-		]);
+		await coll.insertMany([{ name: "A", tags: ["x"] }, { name: "B" }]);
 
 		expect(await coll.countDocuments({ tags: { $exists: true } })).toBe(1);
 		expect(await coll.countDocuments({ tags: { $exists: false } })).toBe(1);
@@ -273,11 +267,7 @@ describe("Query operators", () => {
 
 	it("$regex", async () => {
 		const coll = new RvfCollection<TestDoc>("test_regex");
-		await coll.insertMany([
-			{ name: "Alice" },
-			{ name: "Bob" },
-			{ name: "alicia" },
-		]);
+		await coll.insertMany([{ name: "Alice" }, { name: "Bob" }, { name: "alicia" }]);
 
 		expect(await coll.countDocuments({ name: { $regex: "ali", $options: "i" } })).toBe(2);
 	});
@@ -302,37 +292,37 @@ describe("Update operators", () => {
 		const coll = new RvfCollection<TestDoc>("test_inc");
 		await coll.insertOne({ name: "Counter", age: 0 });
 		await coll.updateOne({ name: "Counter" }, { $inc: { age: 5 } });
-		expect((await coll.findOne({ name: "Counter" }))!.age).toBe(5);
+		expect((await coll.findOne({ name: "Counter" }))?.age).toBe(5);
 	});
 
 	it("$push", async () => {
 		const coll = new RvfCollection<TestDoc>("test_push");
 		await coll.insertOne({ name: "Tags", tags: ["a"] });
 		await coll.updateOne({ name: "Tags" }, { $push: { tags: "b" } });
-		expect((await coll.findOne({ name: "Tags" }))!.tags).toEqual(["a", "b"]);
+		expect((await coll.findOne({ name: "Tags" }))?.tags).toEqual(["a", "b"]);
 	});
 
 	it("$push with $each", async () => {
 		const coll = new RvfCollection<TestDoc>("test_push_each");
 		await coll.insertOne({ name: "Tags", tags: [] });
 		await coll.updateOne({ name: "Tags" }, { $push: { tags: { $each: ["x", "y"] } } });
-		expect((await coll.findOne({ name: "Tags" }))!.tags).toEqual(["x", "y"]);
+		expect((await coll.findOne({ name: "Tags" }))?.tags).toEqual(["x", "y"]);
 	});
 
 	it("$pull", async () => {
 		const coll = new RvfCollection<TestDoc>("test_pull");
 		await coll.insertOne({ name: "Tags", tags: ["a", "b", "c"] });
 		await coll.updateOne({ name: "Tags" }, { $pull: { tags: "b" } });
-		expect((await coll.findOne({ name: "Tags" }))!.tags).toEqual(["a", "c"]);
+		expect((await coll.findOne({ name: "Tags" }))?.tags).toEqual(["a", "c"]);
 	});
 
 	it("$addToSet", async () => {
 		const coll = new RvfCollection<TestDoc>("test_addtoset");
 		await coll.insertOne({ name: "Tags", tags: ["a"] });
 		await coll.updateOne({ name: "Tags" }, { $addToSet: { tags: "a" } });
-		expect((await coll.findOne({ name: "Tags" }))!.tags).toEqual(["a"]);
+		expect((await coll.findOne({ name: "Tags" }))?.tags).toEqual(["a"]);
 		await coll.updateOne({ name: "Tags" }, { $addToSet: { tags: "b" } });
-		expect((await coll.findOne({ name: "Tags" }))!.tags).toEqual(["a", "b"]);
+		expect((await coll.findOne({ name: "Tags" }))?.tags).toEqual(["a", "b"]);
 	});
 
 	it("$unset", async () => {
@@ -340,7 +330,8 @@ describe("Update operators", () => {
 		await coll.insertOne({ name: "Nested", nested: { field: "val" } });
 		await coll.updateOne({ name: "Nested" }, { $unset: { nested: "" } });
 		const doc = await coll.findOne({ name: "Nested" });
-		expect(doc!.nested).toBeUndefined();
+		expect(doc).not.toBeNull();
+		expect(doc?.nested).toBeUndefined();
 	});
 });
 
@@ -394,9 +385,15 @@ describe("Cursor", () => {
 
 	it("map transforms results", async () => {
 		const coll = new RvfCollection<TestDoc>("test_map");
-		await coll.insertMany([{ name: "A", age: 10 }, { name: "B", age: 20 }]);
+		await coll.insertMany([
+			{ name: "A", age: 10 },
+			{ name: "B", age: 20 },
+		]);
 
-		const names = await coll.find({}).map((doc) => doc.name).toArray();
+		const names = await coll
+			.find({})
+			.map((doc) => doc.name)
+			.toArray();
 		expect(names).toEqual(expect.arrayContaining(["A", "B"]));
 	});
 });
@@ -423,11 +420,14 @@ describe("Aggregation", () => {
 
 	it("aggregate().next()", async () => {
 		const coll = new RvfCollection<TestDoc>("test_agg_next");
-		await coll.insertMany([{ name: "A", age: 10 }, { name: "B", age: 20 }]);
+		await coll.insertMany([
+			{ name: "A", age: 10 },
+			{ name: "B", age: 20 },
+		]);
 
 		const first = await coll.aggregate([{ $sort: { age: 1 } }]).next();
 		expect(first).not.toBeNull();
-		expect(first!.age).toBe(10);
+		expect(first?.age).toBe(10);
 	});
 
 	it("$group with $sum", async () => {
@@ -439,9 +439,10 @@ describe("Aggregation", () => {
 		]);
 
 		const result = await coll
-			.aggregate([
-				{ $group: { _id: null, totalAge: { $sum: "$age" }, count: { $sum: 1 } } },
-			])
+			.aggregate<{
+				totalAge: number;
+				count: number;
+			}>([{ $group: { _id: null, totalAge: { $sum: "$age" }, count: { $sum: 1 } } }])
 			.toArray();
 
 		expect(result).toHaveLength(1);
@@ -459,17 +460,42 @@ describe("RvfGridFSBucket", () => {
 		const bucket = new RvfGridFSBucket();
 		const stream = bucket.openUploadStream("test.txt", { contentType: "text/plain" });
 		stream.write(Buffer.from("Hello, RVF!"));
-		await stream.end();
+		stream.end();
+		await once(stream, "finish");
 
 		const chunks = await bucket.openDownloadStream(stream.id).toArray();
 		expect(chunks).toHaveLength(1);
+		expect(Buffer.concat(chunks).toString()).toBe("Hello, RVF!");
+	});
+
+	it("stores multiple chunks (incl. ArrayBuffer) and copies via pipe", async () => {
+		const bucket = new RvfGridFSBucket();
+		const upload = bucket.openUploadStream("src.bin", { metadata: { conversation: "c1" } });
+		upload.write(Buffer.from("ab"));
+		upload.write(new TextEncoder().encode("cde").buffer);
+		upload.end();
+		await once(upload, "finish");
+
+		const [file] = await bucket.find({ filename: "src.bin" }).toArray();
+		expect(file.length).toBe(5);
+		expect(file.metadata?.conversation).toBe("c1");
+
+		const copy = bucket.openUploadStream("copy.bin");
+		bucket.openDownloadStream(file._id).pipe(copy);
+		await once(copy, "finish");
+
+		const copied = await bucket.find({ filename: "copy.bin" }).next();
+		expect(copied).not.toBeNull();
+		const chunks = await bucket.openDownloadStream(copied?._id ?? "").toArray();
+		expect(Buffer.concat(chunks).toString()).toBe("abcde");
 	});
 
 	it("delete file", async () => {
 		const bucket = new RvfGridFSBucket();
 		const stream = bucket.openUploadStream("delete-me.txt");
 		stream.write(Buffer.from("data"));
-		await stream.end();
+		stream.end();
+		await once(stream, "finish");
 
 		await bucket.delete(stream.id);
 		await expect(bucket.openDownloadStream(stream.id).toArray()).rejects.toThrow("File not found");
@@ -493,8 +519,8 @@ describe("Multi-tenant", () => {
 
 		expect(await tenantA.countDocuments({})).toBe(1);
 		expect(await tenantB.countDocuments({})).toBe(1);
-		expect((await tenantA.findOne({}))!.name).toBe("Alice");
-		expect((await tenantB.findOne({}))!.name).toBe("Bob");
+		expect((await tenantA.findOne({}))?.name).toBe("Alice");
+		expect((await tenantB.findOne({}))?.name).toBe("Bob");
 
 		// Global collection should be empty (tenants don't pollute it)
 		expect(await coll.countDocuments({})).toBe(0);
@@ -606,7 +632,9 @@ describe("Performance benchmark", () => {
 		const results = await coll.find({ age: { $gte: 50, $lt: 60 } }).toArray();
 		const elapsed = performance.now() - start;
 
-		console.log(`  Find with range filter (10k): ${elapsed.toFixed(1)}ms (${results.length} results)`);
+		console.log(
+			`  Find with range filter (10k): ${elapsed.toFixed(1)}ms (${results.length} results)`
+		);
 		expect(elapsed).toBeLessThan(1000);
 		expect(results.length).toBe(1000); // 10% of 10k
 	});
@@ -621,10 +649,7 @@ describe("Performance benchmark", () => {
 		);
 
 		const start = performance.now();
-		const result = await coll.updateMany(
-			{ age: { $lt: 50 } },
-			{ $inc: { age: 100 } }
-		);
+		const result = await coll.updateMany({ age: { $lt: 50 } }, { $inc: { age: 100 } });
 		const elapsed = performance.now() - start;
 
 		console.log(`  UpdateMany (5k matched): ${elapsed.toFixed(1)}ms`);
@@ -644,11 +669,7 @@ describe("Performance benchmark", () => {
 
 		const start = performance.now();
 		const result = await coll
-			.aggregate([
-				{ $match: { age: { $gte: 25 } } },
-				{ $sort: { age: -1 } },
-				{ $limit: 100 },
-			])
+			.aggregate([{ $match: { age: { $gte: 25 } } }, { $sort: { age: -1 } }, { $limit: 100 }])
 			.toArray();
 		const elapsed = performance.now() - start;
 
@@ -659,9 +680,7 @@ describe("Performance benchmark", () => {
 
 	it("concurrent read/write operations", async () => {
 		const coll = new RvfCollection<TestDoc>("bench_concurrent");
-		await coll.insertMany(
-			Array.from({ length: 1000 }, (_, i) => ({ name: `user-${i}`, age: i }))
-		);
+		await coll.insertMany(Array.from({ length: 1000 }, (_, i) => ({ name: `user-${i}`, age: i })));
 
 		const start = performance.now();
 
@@ -701,7 +720,9 @@ describe("Performance benchmark", () => {
 			.find({ age: { $gt: 500 } })
 			.toArray();
 		const queryElapsed = performance.now() - queryStart;
-		console.log(`  Single tenant query (1k docs): ${queryElapsed.toFixed(1)}ms (${tenantResults.length} results)`);
+		console.log(
+			`  Single tenant query (1k docs): ${queryElapsed.toFixed(1)}ms (${tenantResults.length} results)`
+		);
 
 		expect(tenantResults.length).toBe(499);
 		expect(queryElapsed).toBeLessThan(500);
