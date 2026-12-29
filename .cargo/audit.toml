@@ -78,4 +78,19 @@ ignore = [
     "RUSTSEC-2026-0115",
     "RUSTSEC-2026-0116",
     "RUSTSEC-2026-0117",
+
+    # curve25519-dalek 4.1.3 — RUSTSEC-2026-0620, scalar multiplication bug in
+    # the AVX-512 backend only. That backend is nightly-only (cfg
+    # curve25519_dalek_backend="unstable_avx512"), which no build here sets;
+    # stable builds use the serial/AVX2 backends. The fix is 5.1, reachable
+    # only via the ed25519-dalek 3 migration (#1573). Re-review 2027-02-01.
+    "RUSTSEC-2026-0620",
+
+    # pqcrypto-dilithium 0.5 — RUSTSEC-2026-0593, the avx2 implementation
+    # accepts non-conforming signatures. No patched release exists (PQClean
+    # is archived; same crate as RUSTSEC-2024-0380). Reached only through
+    # ruvector-dag's non-default `production-crypto` feature, which nothing in
+    # the workspace enables. Remedy is the ML-DSA migration (#1573).
+    # Re-review 2027-02-01.
+    "RUSTSEC-2026-0593",
 ]
