@@ -78,7 +78,7 @@ impl RvfStore {
         for parent in parents {
             sources.push((
                 parent.file_identity.file_id,
-                parent.compute_own_manifest_hash()?,
+                parent.compute_own_manifest_hash(false)?,
             ));
         }
         let mut child = first.derive_child(child_path, sources[0].1, new_depth, child_options)?;
