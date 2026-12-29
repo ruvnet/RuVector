@@ -25,7 +25,9 @@ const UNSAFE_IPV6_SUBNETS = [
 // IPv6 prefixes that carry an IPv4 address in their low 32 bits. The mapped
 // form needs its own entry: URL parsing rewrites ::ffff:10.0.0.1 to
 // ::ffff:a00:1, which ip-address does not report as is4().
-const IPV4_EMBEDDING_SUBNETS = ["::ffff:0:0/96", "::/96", "64:ff9b::/96"].map((s) => new Address6(s));
+const IPV4_EMBEDDING_SUBNETS = ["::ffff:0:0/96", "::/96", "64:ff9b::/96"].map(
+	(s) => new Address6(s)
+);
 
 function isUnsafeIpv4(addr: Address4): boolean {
 	return UNSAFE_IPV4_SUBNETS.some((subnet) => addr.isInSubnet(subnet));

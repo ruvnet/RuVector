@@ -38,11 +38,24 @@ const NODES = [
 
 // Edges connecting nodes
 const EDGES = [
-	[0, 1], [0, 2], [0, 3], [0, 4],
-	[1, 5], [1, 7], [2, 6], [2, 7],
-	[3, 5], [3, 8], [4, 6], [4, 8],
-	[5, 9], [6, 10], [8, 11], [9, 11],
-	[3, 9], [4, 10],
+	[0, 1],
+	[0, 2],
+	[0, 3],
+	[0, 4],
+	[1, 5],
+	[1, 7],
+	[2, 6],
+	[2, 7],
+	[3, 5],
+	[3, 8],
+	[4, 6],
+	[4, 8],
+	[5, 9],
+	[6, 10],
+	[8, 11],
+	[9, 11],
+	[3, 9],
+	[4, 10],
 ];
 
 // Stars — random positions
@@ -141,10 +154,7 @@ async function main() {
 	const frames = [];
 	for (let i = 0; i < FRAMES; i++) {
 		const svg = generateFrame(i);
-		const pngBuffer = await sharp(Buffer.from(svg))
-			.resize(WIDTH, HEIGHT)
-			.png()
-			.toBuffer();
+		const pngBuffer = await sharp(Buffer.from(svg)).resize(WIDTH, HEIGHT).png().toBuffer();
 		frames.push(pngBuffer);
 		process.stdout.write(".");
 	}
@@ -158,9 +168,7 @@ async function main() {
 	// Actually, let's generate an animated WebP (which sharp supports) and also
 	// a static GIF fallback
 	console.log("Creating animated WebP...");
-	const animatedWebp = await sharp(frames[0], { animated: true })
-		.webp({ quality: 80 })
-		.toBuffer();
+	const animatedWebp = await sharp(frames[0], { animated: true }).webp({ quality: 80 }).toBuffer();
 
 	// For the GIF, we'll manually construct it since sharp doesn't do animated GIF
 	// Let's just create a high-quality static GIF from the best frame

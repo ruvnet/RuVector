@@ -1,6 +1,11 @@
 <script lang="ts">
 	import type { MCPServer } from "$lib/types/Tool";
-	import { toggleServer, healthCheckServer, deleteCustomServer, WASM_SERVER_ID } from "$lib/stores/mcpServers";
+	import {
+		toggleServer,
+		healthCheckServer,
+		deleteCustomServer,
+		WASM_SERVER_ID,
+	} from "$lib/stores/mcpServers";
 	import IconCheckmark from "~icons/carbon/checkmark-filled";
 	import IconWarning from "~icons/carbon/warning-filled";
 	import IconPending from "~icons/carbon/pending-filled";
@@ -142,7 +147,9 @@
 		<!-- WASM Template Info -->
 		{#if isWasmServer && server.wasmTemplateName}
 			<div class="mb-2 flex items-center gap-2">
-				<span class="inline-flex items-center gap-1.5 rounded-full bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-700 dark:bg-purple-900/30 dark:text-purple-300">
+				<span
+					class="inline-flex items-center gap-1.5 rounded-full bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-700 dark:bg-purple-900/30 dark:text-purple-300"
+				>
 					<IconCube class="size-3" />
 					{server.wasmTemplateName}
 				</span>

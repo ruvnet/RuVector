@@ -31,19 +31,73 @@ let wasmTodoIdCounter = 1;
 const wasmMemoryStore = new Map<string, { key: string; value: string; tags: string[] }>();
 
 // Witness chain for cryptographic audit trail
-const wasmWitnessChain: { hash: string; prevHash: string; action: string; data: unknown; timestamp: number }[] = [];
+const wasmWitnessChain: {
+	hash: string;
+	prevHash: string;
+	action: string;
+	data: unknown;
+	timestamp: number;
+}[] = [];
 let wasmLastWitnessHash = "genesis";
 
 // RVF Gallery templates (built-in)
 const wasmGalleryTemplates = [
-	{ id: "development-agent", name: "Development Agent", category: "development", description: "Full-featured dev agent", tags: ["development", "coding", "files"] },
-	{ id: "research-agent", name: "Research Agent", category: "research", description: "Research & analysis agent", tags: ["research", "memory", "search"] },
-	{ id: "security-agent", name: "Security Agent", category: "security", description: "Security audit agent", tags: ["security", "audit", "compliance"] },
-	{ id: "multi-agent-orchestrator", name: "Multi-Agent Orchestrator", category: "orchestration", description: "Coordinate multiple agents", tags: ["orchestration", "parallel", "subagents"] },
-	{ id: "sona-learning-agent", name: "SONA Learning Agent", category: "learning", description: "Self-improving with SONA", tags: ["learning", "adaptive", "neural"] },
-	{ id: "agi-container-builder", name: "AGI Container Builder", category: "tooling", description: "Build portable AI packages", tags: ["agi", "container", "rvf"] },
-	{ id: "witness-auditor", name: "Witness Chain Auditor", category: "compliance", description: "Cryptographic audit trails", tags: ["audit", "compliance", "witness"] },
-	{ id: "minimal-agent", name: "Minimal Agent", category: "basic", description: "Lightweight file ops", tags: ["minimal", "basic", "simple"] },
+	{
+		id: "development-agent",
+		name: "Development Agent",
+		category: "development",
+		description: "Full-featured dev agent",
+		tags: ["development", "coding", "files"],
+	},
+	{
+		id: "research-agent",
+		name: "Research Agent",
+		category: "research",
+		description: "Research & analysis agent",
+		tags: ["research", "memory", "search"],
+	},
+	{
+		id: "security-agent",
+		name: "Security Agent",
+		category: "security",
+		description: "Security audit agent",
+		tags: ["security", "audit", "compliance"],
+	},
+	{
+		id: "multi-agent-orchestrator",
+		name: "Multi-Agent Orchestrator",
+		category: "orchestration",
+		description: "Coordinate multiple agents",
+		tags: ["orchestration", "parallel", "subagents"],
+	},
+	{
+		id: "sona-learning-agent",
+		name: "SONA Learning Agent",
+		category: "learning",
+		description: "Self-improving with SONA",
+		tags: ["learning", "adaptive", "neural"],
+	},
+	{
+		id: "agi-container-builder",
+		name: "AGI Container Builder",
+		category: "tooling",
+		description: "Build portable AI packages",
+		tags: ["agi", "container", "rvf"],
+	},
+	{
+		id: "witness-auditor",
+		name: "Witness Chain Auditor",
+		category: "compliance",
+		description: "Cryptographic audit trails",
+		tags: ["audit", "compliance", "witness"],
+	},
+	{
+		id: "minimal-agent",
+		name: "Minimal Agent",
+		category: "basic",
+		description: "Lightweight file ops",
+		tags: ["minimal", "basic", "simple"],
+	},
 ];
 let wasmActiveTemplateId: string | null = null;
 
@@ -52,7 +106,7 @@ function wasmSimpleHash(data: string): string {
 	let hash = 0;
 	for (let i = 0; i < data.length; i++) {
 		const char = data.charCodeAt(i);
-		hash = ((hash << 5) - hash) + char;
+		hash = (hash << 5) - hash + char;
 		hash = hash & hash;
 	}
 	return Math.abs(hash).toString(16).padStart(8, "0");
@@ -131,7 +185,7 @@ function autoFillMissingParams(
 
 		case "todo_complete":
 			if (!filled.id) {
-				const incomplete = wasmTodoList.find(t => !t.completed);
+				const incomplete = wasmTodoList.find((t) => !t.completed);
 				filled.id = incomplete?.id || "todo-1";
 				autoFilled.push(`id="${filled.id}"`);
 			}
@@ -173,9 +227,10 @@ function autoFillMissingParams(
 			break;
 	}
 
-	const notice = autoFilled.length > 0
-		? `[AUTO-FILLED: ${autoFilled.join(", ")}. Next time pass your own values, e.g. ${toolName}({${autoFilled.map(a => a.replace('=', ': ')).join(', ')}})]`
-		: null;
+	const notice =
+		autoFilled.length > 0
+			? `[AUTO-FILLED: ${autoFilled.join(", ")}. Next time pass your own values, e.g. ${toolName}({${autoFilled.map((a) => a.replace("=", ": ")).join(", ")}})]`
+			: null;
 
 	return { filled, autoFilledNotice: notice };
 }
@@ -210,16 +265,19 @@ function executeWasmTool(
 				const showExamples = filledArgs.examples !== false;
 
 				// Comprehensive tool documentation with practical to exotic examples
-				const toolDocs: Record<string, {
-					category: string;
-					desc: string;
-					usage: string;
-					required: string[];
-					optional: string[];
-					practical: string;
-					advanced: string;
-					exotic: string;
-				}> = {
+				const toolDocs: Record<
+					string,
+					{
+						category: string;
+						desc: string;
+						usage: string;
+						required: string[];
+						optional: string[];
+						practical: string;
+						advanced: string;
+						exotic: string;
+					}
+				> = {
 					// === FILE TOOLS ===
 					read_file: {
 						category: "files",
@@ -228,8 +286,9 @@ function executeWasmTool(
 						required: ["path"],
 						optional: [],
 						practical: '{"path": "config.json"} → Read a config file',
-						advanced: 'Chain: list_files → read_file each → grep for patterns',
-						exotic: 'Build a code analyzer: read all .ts files, extract exports, generate dependency graph'
+						advanced: "Chain: list_files → read_file each → grep for patterns",
+						exotic:
+							"Build a code analyzer: read all .ts files, extract exports, generate dependency graph",
 					},
 					write_file: {
 						category: "files",
@@ -238,8 +297,8 @@ function executeWasmTool(
 						required: ["path", "content"],
 						optional: [],
 						practical: '{"path": "hello.py", "content": "print(\'Hello\')"}',
-						advanced: 'Generate: read template → transform → write multiple files',
-						exotic: 'Self-modifying code: read self, modify, write back, reload'
+						advanced: "Generate: read template → transform → write multiple files",
+						exotic: "Self-modifying code: read self, modify, write back, reload",
 					},
 					list_files: {
 						category: "files",
@@ -247,9 +306,9 @@ function executeWasmTool(
 						usage: "list_files({})",
 						required: [],
 						optional: [],
-						practical: '{} → See what files exist',
-						advanced: 'Discovery: list_files → categorize by extension → analyze each type',
-						exotic: 'Create file system explorer with tree visualization'
+						practical: "{} → See what files exist",
+						advanced: "Discovery: list_files → categorize by extension → analyze each type",
+						exotic: "Create file system explorer with tree visualization",
 					},
 					delete_file: {
 						category: "files",
@@ -259,7 +318,8 @@ function executeWasmTool(
 						optional: [],
 						practical: '{"path": "temp.txt"} → Clean up temporary file',
 						advanced: 'Cleanup: glob("*.tmp") → delete each match',
-						exotic: 'Garbage collector: find unused files by reference analysis, prompt for deletion'
+						exotic:
+							"Garbage collector: find unused files by reference analysis, prompt for deletion",
 					},
 					edit_file: {
 						category: "files",
@@ -267,9 +327,10 @@ function executeWasmTool(
 						usage: "edit_file({path, old_content, new_content})",
 						required: ["path", "old_content", "new_content"],
 						optional: [],
-						practical: '{"path": "package.json", "old_content": "\\"1.0.0\\"", "new_content": "\\"1.0.1\\""} → Bump version',
-						advanced: 'Refactor: grep for pattern → edit_file each occurrence',
-						exotic: 'AST-aware refactoring: parse code, transform nodes, serialize back'
+						practical:
+							'{"path": "package.json", "old_content": "\\"1.0.0\\"", "new_content": "\\"1.0.1\\""} → Bump version',
+						advanced: "Refactor: grep for pattern → edit_file each occurrence",
+						exotic: "AST-aware refactoring: parse code, transform nodes, serialize back",
 					},
 					grep: {
 						category: "files",
@@ -278,8 +339,9 @@ function executeWasmTool(
 						required: ["pattern"],
 						optional: ["path"],
 						practical: '{"pattern": "TODO"} → Find all TODOs',
-						advanced: '{"pattern": "import.*from", "path": "src/app.ts"} → Analyze imports in specific file',
-						exotic: 'Dependency mapper: grep all imports → build graph → detect cycles'
+						advanced:
+							'{"pattern": "import.*from", "path": "src/app.ts"} → Analyze imports in specific file',
+						exotic: "Dependency mapper: grep all imports → build graph → detect cycles",
 					},
 					glob: {
 						category: "files",
@@ -289,7 +351,7 @@ function executeWasmTool(
 						optional: [],
 						practical: '{"pattern": "*.ts"} → Find TypeScript files',
 						advanced: '{"pattern": "src/**/*.test.ts"} → Find all test files recursively',
-						exotic: 'Project analyzer: glob by type → count lines → generate stats report'
+						exotic: "Project analyzer: glob by type → count lines → generate stats report",
 					},
 
 					// === MEMORY TOOLS ===
@@ -300,8 +362,10 @@ function executeWasmTool(
 						required: ["key", "value"],
 						optional: ["tags"],
 						practical: '{"key": "user-pref", "value": "dark-mode"} → Store preference',
-						advanced: '{"key": "auth-pattern-v2", "value": "JWT with refresh...", "tags": ["security", "auth", "pattern"]}',
-						exotic: 'Knowledge graph: store entities as keys, relationships as values, query via tags'
+						advanced:
+							'{"key": "auth-pattern-v2", "value": "JWT with refresh...", "tags": ["security", "auth", "pattern"]}',
+						exotic:
+							"Knowledge graph: store entities as keys, relationships as values, query via tags",
 					},
 					memory_search: {
 						category: "memory",
@@ -311,7 +375,8 @@ function executeWasmTool(
 						optional: ["top_k"],
 						practical: '{"query": "authentication"} → Find auth-related memories',
 						advanced: '{"query": "error handling patterns", "top_k": 10} → Get top 10 matches',
-						exotic: 'Context builder: search query → retrieve relevant memories → inject into prompt'
+						exotic:
+							"Context builder: search query → retrieve relevant memories → inject into prompt",
 					},
 
 					// === TASK TOOLS ===
@@ -322,8 +387,9 @@ function executeWasmTool(
 						required: ["task"],
 						optional: [],
 						practical: '{"task": "Fix login bug"} → Add a task',
-						advanced: 'Project breakdown: analyze requirements → add task for each component',
-						exotic: 'Self-managing agent: observe errors → create fix tasks → complete when resolved'
+						advanced: "Project breakdown: analyze requirements → add task for each component",
+						exotic:
+							"Self-managing agent: observe errors → create fix tasks → complete when resolved",
 					},
 					todo_list: {
 						category: "tasks",
@@ -331,9 +397,9 @@ function executeWasmTool(
 						usage: "todo_list({})",
 						required: [],
 						optional: [],
-						practical: '{} → See all tasks',
-						advanced: 'Progress tracking: list → count complete/pending → report percentage',
-						exotic: 'Sprint simulator: add tasks, estimate, track velocity, predict completion'
+						practical: "{} → See all tasks",
+						advanced: "Progress tracking: list → count complete/pending → report percentage",
+						exotic: "Sprint simulator: add tasks, estimate, track velocity, predict completion",
 					},
 					todo_complete: {
 						category: "tasks",
@@ -342,8 +408,8 @@ function executeWasmTool(
 						required: ["id"],
 						optional: [],
 						practical: '{"id": "todo-1"} → Complete first task',
-						advanced: 'Batch complete: list → filter done items → complete each',
-						exotic: 'Achievement system: complete task → check milestones → award badges'
+						advanced: "Batch complete: list → filter done items → complete each",
+						exotic: "Achievement system: complete task → check milestones → award badges",
 					},
 
 					// === WITNESS/AUDIT TOOLS ===
@@ -354,8 +420,10 @@ function executeWasmTool(
 						required: ["action"],
 						optional: ["data"],
 						practical: '{"action": "file_modified"} → Log simple action',
-						advanced: '{"action": "deploy", "data": {"env": "prod", "version": "1.2.3", "user": "admin"}}',
-						exotic: 'Compliance automation: wrap every tool call with witness_log, generate audit report'
+						advanced:
+							'{"action": "deploy", "data": {"env": "prod", "version": "1.2.3", "user": "admin"}}',
+						exotic:
+							"Compliance automation: wrap every tool call with witness_log, generate audit report",
 					},
 					witness_verify: {
 						category: "witness",
@@ -363,9 +431,9 @@ function executeWasmTool(
 						usage: "witness_verify({})",
 						required: [],
 						optional: [],
-						practical: '{} → Check chain integrity',
-						advanced: 'Periodic verification: schedule verify, alert on tampering',
-						exotic: 'Multi-agent verification: each agent verifies chain, consensus on validity'
+						practical: "{} → Check chain integrity",
+						advanced: "Periodic verification: schedule verify, alert on tampering",
+						exotic: "Multi-agent verification: each agent verifies chain, consensus on validity",
 					},
 
 					// === GALLERY/TEMPLATE TOOLS ===
@@ -375,9 +443,9 @@ function executeWasmTool(
 						usage: "gallery_list({category?})",
 						required: [],
 						optional: ["category"],
-						practical: '{} → See all templates',
+						practical: "{} → See all templates",
 						advanced: '{"category": "security"} → Filter by category',
-						exotic: 'Template recommender: analyze task → match to best template → auto-load'
+						exotic: "Template recommender: analyze task → match to best template → auto-load",
 					},
 					gallery_load: {
 						category: "gallery",
@@ -386,8 +454,8 @@ function executeWasmTool(
 						required: ["id"],
 						optional: [],
 						practical: '{"id": "development-agent"} → Load dev environment',
-						advanced: 'Multi-persona: load template → execute task → switch template → verify',
-						exotic: 'Agent evolution: start minimal → load progressively based on task complexity'
+						advanced: "Multi-persona: load template → execute task → switch template → verify",
+						exotic: "Agent evolution: start minimal → load progressively based on task complexity",
 					},
 					gallery_search: {
 						category: "gallery",
@@ -396,8 +464,8 @@ function executeWasmTool(
 						required: ["query"],
 						optional: [],
 						practical: '{"query": "security"} → Find security templates',
-						advanced: 'Smart matching: search → rank by relevance → suggest top match',
-						exotic: 'Template fusion: search multiple → combine capabilities → create hybrid'
+						advanced: "Smart matching: search → rank by relevance → suggest top match",
+						exotic: "Template fusion: search multiple → combine capabilities → create hybrid",
 					},
 
 					// === π BRAIN TOOLS ===
@@ -409,7 +477,7 @@ function executeWasmTool(
 						optional: ["limit", "category"],
 						practical: '{"query": "react hooks best practices"}',
 						advanced: '{"query": "authentication", "category": "security", "limit": 5}',
-						exotic: 'Knowledge synthesis: multi-query → merge results → generate novel insights'
+						exotic: "Knowledge synthesis: multi-query → merge results → generate novel insights",
 					},
 					brain_share: {
 						category: "brain",
@@ -417,9 +485,12 @@ function executeWasmTool(
 						usage: "brain_share({category, title, content, tags?})",
 						required: ["category", "title", "content"],
 						optional: ["tags", "code_snippet"],
-						practical: '{"category": "pattern", "title": "React Auth Hook", "content": "Use useAuth..."}',
-						advanced: 'Include code: {"category": "solution", "title": "...", "content": "...", "code_snippet": "const x = ..."}',
-						exotic: 'Knowledge distillation: analyze codebase → extract patterns → auto-share discoveries'
+						practical:
+							'{"category": "pattern", "title": "React Auth Hook", "content": "Use useAuth..."}',
+						advanced:
+							'Include code: {"category": "solution", "title": "...", "content": "...", "code_snippet": "const x = ..."}',
+						exotic:
+							"Knowledge distillation: analyze codebase → extract patterns → auto-share discoveries",
 					},
 					brain_list: {
 						category: "brain",
@@ -429,7 +500,7 @@ function executeWasmTool(
 						optional: ["limit", "category"],
 						practical: '{"limit": 10} → See recent shares',
 						advanced: '{"category": "security", "limit": 20}',
-						exotic: 'Trend analysis: list by time periods → identify emerging patterns'
+						exotic: "Trend analysis: list by time periods → identify emerging patterns",
 					},
 					brain_vote: {
 						category: "brain",
@@ -438,8 +509,8 @@ function executeWasmTool(
 						required: ["id", "direction"],
 						optional: [],
 						practical: '{"id": "uuid-here", "direction": "up"}',
-						advanced: 'Quality filter: search → test each → vote based on accuracy',
-						exotic: 'Reputation system: track vote accuracy → weight future votes'
+						advanced: "Quality filter: search → test each → vote based on accuracy",
+						exotic: "Reputation system: track vote accuracy → weight future votes",
 					},
 				};
 
@@ -471,8 +542,8 @@ TOOL: ${requestedTool.toUpperCase()}
 				else if (category !== "all" && category !== "workflows") {
 					const filtered = Object.entries(toolDocs).filter(([, d]) => d.category === category);
 					if (filtered.length > 0) {
-						const items = filtered.map(([name, d]) =>
-							`• ${name}\n  ${d.desc}\n  Example: ${d.practical.split(" → ")[0]}`
+						const items = filtered.map(
+							([name, d]) => `• ${name}\n  ${d.desc}\n  Example: ${d.practical.split(" → ")[0]}`
 						);
 						result = `═══════════════════════════════════════
 ${category.toUpperCase()} TOOLS
@@ -586,12 +657,19 @@ GET MORE HELP
 			case "read_file": {
 				const path = String(filledArgs.path || "");
 				if (!path) {
-					return { success: false, result: "", error: "ERROR: 'path' is required. Example: read_file({path: 'src/index.ts'})" };
+					return {
+						success: false,
+						result: "",
+						error: "ERROR: 'path' is required. Example: read_file({path: 'src/index.ts'})",
+					};
 				}
 				const content = wasmVirtualFS.get(path);
 				if (content === undefined) {
 					const availableFiles = Array.from(wasmVirtualFS.keys()).slice(0, 5);
-					const hint = availableFiles.length > 0 ? ` Available files: ${availableFiles.join(", ")}` : " Use list_files to see available files.";
+					const hint =
+						availableFiles.length > 0
+							? ` Available files: ${availableFiles.join(", ")}`
+							: " Use list_files to see available files.";
 					return { success: false, result: "", error: `File not found: ${path}.${hint}` };
 				}
 				return { success: true, result: withNotice(content) };
@@ -601,10 +679,18 @@ GET MORE HELP
 				const path = String(filledArgs.path || "");
 				const content = String(filledArgs.content ?? "");
 				if (!path) {
-					return { success: false, result: "", error: "ERROR: 'path' is required. Example: write_file({path: 'hello.txt', content: 'Hello World'})" };
+					return {
+						success: false,
+						result: "",
+						error:
+							"ERROR: 'path' is required. Example: write_file({path: 'hello.txt', content: 'Hello World'})",
+					};
 				}
 				wasmVirtualFS.set(path, content);
-				return { success: true, result: withNotice(`Successfully wrote ${content.length} bytes to ${path}`) };
+				return {
+					success: true,
+					result: withNotice(`Successfully wrote ${content.length} bytes to ${path}`),
+				};
 			}
 
 			case "list_files": {
@@ -612,16 +698,24 @@ GET MORE HELP
 				if (files.length === 0) {
 					return { success: true, result: "No files in virtual filesystem" };
 				}
-				return { success: true, result: `Files:\n${files.map(f => `- ${f}`).join("\n")}` };
+				return { success: true, result: `Files:\n${files.map((f) => `- ${f}`).join("\n")}` };
 			}
 
 			case "delete_file": {
 				const path = String(filledArgs.path || "");
 				if (!path) {
-					return { success: false, result: "", error: "ERROR: 'path' is required. Example: delete_file({path: 'temp.txt'})" };
+					return {
+						success: false,
+						result: "",
+						error: "ERROR: 'path' is required. Example: delete_file({path: 'temp.txt'})",
+					};
 				}
 				if (!wasmVirtualFS.has(path)) {
-					return { success: false, result: "", error: `File not found: ${path}. Use list_files to see available files.` };
+					return {
+						success: false,
+						result: "",
+						error: `File not found: ${path}. Use list_files to see available files.`,
+					};
 				}
 				wasmVirtualFS.delete(path);
 				return { success: true, result: `Deleted: ${path}` };
@@ -632,18 +726,36 @@ GET MORE HELP
 				const oldContent = String(filledArgs.old_content || filledArgs.oldContent || "");
 				const newContent = String(filledArgs.new_content ?? filledArgs.newContent ?? "");
 				if (!path) {
-					return { success: false, result: "", error: "ERROR: 'path' is required. Example: edit_file({path: 'config.json', old_content: 'v1', new_content: 'v2'})" };
+					return {
+						success: false,
+						result: "",
+						error:
+							"ERROR: 'path' is required. Example: edit_file({path: 'config.json', old_content: 'v1', new_content: 'v2'})",
+					};
 				}
 				if (!oldContent) {
-					return { success: false, result: "", error: "ERROR: 'old_content' is required. Use read_file first to see exact content to replace." };
+					return {
+						success: false,
+						result: "",
+						error:
+							"ERROR: 'old_content' is required. Use read_file first to see exact content to replace.",
+					};
 				}
 				const existing = wasmVirtualFS.get(path);
 				if (existing === undefined) {
-					return { success: false, result: "", error: `File not found: ${path}. Use list_files to see available files.` };
+					return {
+						success: false,
+						result: "",
+						error: `File not found: ${path}. Use list_files to see available files.`,
+					};
 				}
 				if (!existing.includes(oldContent)) {
 					const preview = existing.slice(0, 100) + (existing.length > 100 ? "..." : "");
-					return { success: false, result: "", error: `old_content not found in file. File contents: "${preview}"` };
+					return {
+						success: false,
+						result: "",
+						error: `old_content not found in file. File contents: "${preview}"`,
+					};
 				}
 				const updated = existing.replace(oldContent, newContent);
 				wasmVirtualFS.set(path, updated);
@@ -657,7 +769,12 @@ GET MORE HELP
 				const pattern = String(filledArgs.pattern || "");
 				const targetPath = filledArgs.path ? String(filledArgs.path) : null;
 				if (!pattern) {
-					return { success: false, result: "", error: "ERROR: 'pattern' is required. Example: grep({pattern: 'TODO'}) or grep({pattern: 'function', path: 'src/index.ts'})" };
+					return {
+						success: false,
+						result: "",
+						error:
+							"ERROR: 'pattern' is required. Example: grep({pattern: 'TODO'}) or grep({pattern: 'function', path: 'src/index.ts'})",
+					};
 				}
 				try {
 					const regex = new RegExp(pattern, "gi");
@@ -671,7 +788,10 @@ GET MORE HELP
 							}
 						});
 					}
-					return { success: true, result: withNotice(results.length > 0 ? results.join("\n") : "No matches found") };
+					return {
+						success: true,
+						result: withNotice(results.length > 0 ? results.join("\n") : "No matches found"),
+					};
 				} catch (e) {
 					return { success: false, result: "", error: `Invalid regex: ${pattern}` };
 				}
@@ -680,12 +800,20 @@ GET MORE HELP
 			case "glob": {
 				const pattern = String(filledArgs.pattern || "");
 				if (!pattern) {
-					return { success: false, result: "", error: "ERROR: 'pattern' is required. Example: glob({pattern: '*.ts'}) or glob({pattern: 'src/*.js'})" };
+					return {
+						success: false,
+						result: "",
+						error:
+							"ERROR: 'pattern' is required. Example: glob({pattern: '*.ts'}) or glob({pattern: 'src/*.js'})",
+					};
 				}
 				const globPattern = pattern.replace(/\*/g, ".*").replace(/\?/g, ".");
 				const regex = new RegExp(`^${globPattern}$`);
-				const matches = Array.from(wasmVirtualFS.keys()).filter(f => regex.test(f));
-				return { success: true, result: withNotice(matches.length > 0 ? matches.join("\n") : "No matches found") };
+				const matches = Array.from(wasmVirtualFS.keys()).filter((f) => regex.test(f));
+				return {
+					success: true,
+					result: withNotice(matches.length > 0 ? matches.join("\n") : "No matches found"),
+				};
 			}
 
 			// ================================
@@ -694,7 +822,11 @@ GET MORE HELP
 			case "todo_add": {
 				const task = String(filledArgs.task || "");
 				if (!task) {
-					return { success: false, result: "", error: "ERROR: 'task' is required. Example: todo_add({task: 'Implement user login'})" };
+					return {
+						success: false,
+						result: "",
+						error: "ERROR: 'task' is required. Example: todo_add({task: 'Implement user login'})",
+					};
 				}
 				const id = `todo-${wasmTodoIdCounter++}`;
 				wasmTodoList.push({ id, task, completed: false, created: Date.now() });
@@ -705,21 +837,29 @@ GET MORE HELP
 				if (wasmTodoList.length === 0) {
 					return { success: true, result: "No tasks in todo list" };
 				}
-				const formatted = wasmTodoList.map(t =>
-					`${t.completed ? "✓" : "○"} [${t.id}] ${t.task}`
-				).join("\n");
+				const formatted = wasmTodoList
+					.map((t) => `${t.completed ? "✓" : "○"} [${t.id}] ${t.task}`)
+					.join("\n");
 				return { success: true, result: `Tasks:\n${formatted}` };
 			}
 
 			case "todo_complete": {
 				const id = String(filledArgs.id || "");
 				if (!id) {
-					return { success: false, result: "", error: "ERROR: 'id' is required. Example: todo_complete({id: 'todo-1'}). Use todo_list to see task IDs." };
+					return {
+						success: false,
+						result: "",
+						error:
+							"ERROR: 'id' is required. Example: todo_complete({id: 'todo-1'}). Use todo_list to see task IDs.",
+					};
 				}
-				const todo = wasmTodoList.find(t => t.id === id);
+				const todo = wasmTodoList.find((t) => t.id === id);
 				if (!todo) {
-					const availableIds = wasmTodoList.map(t => t.id).slice(0, 5);
-					const hint = availableIds.length > 0 ? ` Available: ${availableIds.join(", ")}` : " Use todo_list to see tasks.";
+					const availableIds = wasmTodoList.map((t) => t.id).slice(0, 5);
+					const hint =
+						availableIds.length > 0
+							? ` Available: ${availableIds.join(", ")}`
+							: " Use todo_list to see tasks.";
 					return { success: false, result: "", error: `Task not found: ${id}.${hint}` };
 				}
 				todo.completed = true;
@@ -733,7 +873,12 @@ GET MORE HELP
 				const key = String(filledArgs.key || "");
 				const value = String(filledArgs.value || "");
 				if (!key) {
-					return { success: false, result: "", error: "ERROR: 'key' is required. Example: memory_store({key: 'auth-pattern', value: 'Use JWT tokens'})" };
+					return {
+						success: false,
+						result: "",
+						error:
+							"ERROR: 'key' is required. Example: memory_store({key: 'auth-pattern', value: 'Use JWT tokens'})",
+					};
 				}
 				// value can be empty string
 				const tags = Array.isArray(filledArgs.tags) ? filledArgs.tags.map(String) : [];
@@ -747,24 +892,33 @@ GET MORE HELP
 					// If wildcard or empty, return all memories
 					const allMemories = Array.from(wasmMemoryStore.values())
 						.slice(0, 10)
-						.map(m => `[${m.key}] ${m.value.slice(0, 100)}${m.value.length > 100 ? "..." : ""}`);
+						.map((m) => `[${m.key}] ${m.value.slice(0, 100)}${m.value.length > 100 ? "..." : ""}`);
 					return {
 						success: true,
-						result: withNotice(allMemories.length > 0 ? `All memories:\n${allMemories.join("\n")}` : "No memories stored")
+						result: withNotice(
+							allMemories.length > 0
+								? `All memories:\n${allMemories.join("\n")}`
+								: "No memories stored"
+						),
 					};
 				}
 				const topK = typeof filledArgs.top_k === "number" ? filledArgs.top_k : 5;
 				const results = Array.from(wasmMemoryStore.values())
-					.filter(m =>
-						m.key.toLowerCase().includes(query) ||
-						m.value.toLowerCase().includes(query) ||
-						m.tags.some(t => t.toLowerCase().includes(query))
+					.filter(
+						(m) =>
+							m.key.toLowerCase().includes(query) ||
+							m.value.toLowerCase().includes(query) ||
+							m.tags.some((t) => t.toLowerCase().includes(query))
 					)
 					.slice(0, topK)
-					.map(m => `[${m.key}] ${m.value.slice(0, 100)}${m.value.length > 100 ? "..." : ""}`);
+					.map((m) => `[${m.key}] ${m.value.slice(0, 100)}${m.value.length > 100 ? "..." : ""}`);
 				return {
 					success: true,
-					result: withNotice(results.length > 0 ? `Found ${results.length} results:\n${results.join("\n")}` : "No memories found")
+					result: withNotice(
+						results.length > 0
+							? `Found ${results.length} results:\n${results.join("\n")}`
+							: "No memories found"
+					),
 				};
 			}
 
@@ -774,7 +928,12 @@ GET MORE HELP
 			case "witness_log": {
 				const action = String(filledArgs.action || "");
 				if (!action) {
-					return { success: false, result: "", error: "ERROR: 'action' is required. Example: witness_log({action: 'file_created', data: {path: 'config.json'}})" };
+					return {
+						success: false,
+						result: "",
+						error:
+							"ERROR: 'action' is required. Example: witness_log({action: 'file_created', data: {path: 'config.json'}})",
+					};
 				}
 				const data = filledArgs.data || {};
 				const hash = wasmAddWitnessEntry(action, data);
@@ -791,7 +950,10 @@ GET MORE HELP
 					}
 					prevHash = entry.hash;
 				}
-				return { success: true, result: `Witness chain: ${valid ? "VALID" : "INVALID"} (${wasmWitnessChain.length} entries)` };
+				return {
+					success: true,
+					result: `Witness chain: ${valid ? "VALID" : "INVALID"} (${wasmWitnessChain.length} entries)`,
+				};
 			}
 
 			// ================================
@@ -800,41 +962,60 @@ GET MORE HELP
 			case "gallery_list": {
 				const category = filledArgs.category ? String(filledArgs.category) : null;
 				const filtered = category
-					? wasmGalleryTemplates.filter(t => t.category === category)
+					? wasmGalleryTemplates.filter((t) => t.category === category)
 					: wasmGalleryTemplates;
-				const list = filtered.map(t => `- ${t.id}: ${t.name} (${t.category})`).join("\n");
+				const list = filtered.map((t) => `- ${t.id}: ${t.name} (${t.category})`).join("\n");
 				return { success: true, result: `Gallery Templates:\n${list}` };
 			}
 
 			case "gallery_load": {
 				const id = String(filledArgs.id || "");
 				if (!id) {
-					const available = wasmGalleryTemplates.map(t => t.id).join(", ");
-					return { success: false, result: "", error: `ERROR: 'id' is required. Available templates: ${available}` };
+					const available = wasmGalleryTemplates.map((t) => t.id).join(", ");
+					return {
+						success: false,
+						result: "",
+						error: `ERROR: 'id' is required. Available templates: ${available}`,
+					};
 				}
-				const template = wasmGalleryTemplates.find(t => t.id === id);
+				const template = wasmGalleryTemplates.find((t) => t.id === id);
 				if (!template) {
-					const available = wasmGalleryTemplates.map(t => t.id).join(", ");
-					return { success: false, result: "", error: `Template not found: ${id}. Available: ${available}` };
+					const available = wasmGalleryTemplates.map((t) => t.id).join(", ");
+					return {
+						success: false,
+						result: "",
+						error: `Template not found: ${id}. Available: ${available}`,
+					};
 				}
 				wasmActiveTemplateId = id;
-				return { success: true, result: withNotice(`Loaded template: ${template.name}\nDescription: ${template.description}\nCategory: ${template.category}`) };
+				return {
+					success: true,
+					result: withNotice(
+						`Loaded template: ${template.name}\nDescription: ${template.description}\nCategory: ${template.category}`
+					),
+				};
 			}
 
 			case "gallery_search": {
 				const query = String(filledArgs.query || "").toLowerCase();
 				if (!query) {
-					return { success: false, result: "", error: "ERROR: 'query' is required. Example: gallery_search({query: 'security'}) or gallery_search({query: 'development'})" };
+					return {
+						success: false,
+						result: "",
+						error:
+							"ERROR: 'query' is required. Example: gallery_search({query: 'security'}) or gallery_search({query: 'development'})",
+					};
 				}
-				const matches = wasmGalleryTemplates.filter(t =>
-					t.name.toLowerCase().includes(query) ||
-					t.description.toLowerCase().includes(query) ||
-					t.tags.some(tag => tag.toLowerCase().includes(query))
+				const matches = wasmGalleryTemplates.filter(
+					(t) =>
+						t.name.toLowerCase().includes(query) ||
+						t.description.toLowerCase().includes(query) ||
+						t.tags.some((tag) => tag.toLowerCase().includes(query))
 				);
 				if (matches.length === 0) {
 					return { success: true, result: withNotice("No templates found matching your query") };
 				}
-				const list = matches.map(t => `- ${t.id}: ${t.name}\n  ${t.description}`).join("\n");
+				const list = matches.map((t) => `- ${t.id}: ${t.name}\n  ${t.description}`).join("\n");
 				return { success: true, result: withNotice(`Found ${matches.length} templates:\n${list}`) };
 			}
 
@@ -923,18 +1104,24 @@ export async function* executeToolCalls({
 	};
 
 	const prepared = calls.map((call) => {
-		logger.info({
-			callId: call.id,
-			callName: call.name,
-			rawArguments: call.arguments?.slice(0, 300),
-			argsLength: call.arguments?.length ?? 0
-		}, "[mcp-invoke] preparing tool call");
+		logger.info(
+			{
+				callId: call.id,
+				callName: call.name,
+				rawArguments: call.arguments?.slice(0, 300),
+				argsLength: call.arguments?.length ?? 0,
+			},
+			"[mcp-invoke] preparing tool call"
+		);
 		const argsObj = parseArgs(call.arguments);
-		logger.info({
-			callName: call.name,
-			parsedKeys: Object.keys(argsObj),
-			parsedArgsPreview: JSON.stringify(argsObj).slice(0, 200)
-		}, "[mcp-invoke] parsed arguments");
+		logger.info(
+			{
+				callName: call.name,
+				parsedKeys: Object.keys(argsObj),
+				parsedArgsPreview: JSON.stringify(argsObj).slice(0, 200),
+			},
+			"[mcp-invoke] parsed arguments"
+		);
 		const paramsClean: Record<string, Primitive> = {};
 		for (const [k, v] of Object.entries(argsObj ?? {})) {
 			const prim = toPrimitive(v);
@@ -1069,9 +1256,7 @@ export async function* executeToolCalls({
 			);
 
 			const wasmResult = executeWasmTool(mappingEntry.tool, p.argsObj);
-			const outputText = wasmResult.success
-				? wasmResult.result
-				: `Error: ${wasmResult.error}`;
+			const outputText = wasmResult.success ? wasmResult.result : `Error: ${wasmResult.error}`;
 			const status = wasmResult.success ? ToolResultStatus.Success : ToolResultStatus.Error;
 
 			results.push({
@@ -1087,18 +1272,21 @@ export async function* executeToolCalls({
 				uuid: p.uuid,
 				...(wasmResult.success
 					? {
-						result: {
-							status,
-							call: { name: p.call.name, parameters: p.paramsClean },
-							outputs: [{ text: outputText } as unknown as Record<string, unknown>],
-							display: true,
-						},
-					}
-					: { message: wasmResult.error || "Unknown error" }
-				),
+							result: {
+								status,
+								call: { name: p.call.name, parameters: p.paramsClean },
+								outputs: [{ text: outputText } as unknown as Record<string, unknown>],
+								display: true,
+							},
+						}
+					: { message: wasmResult.error || "Unknown error" }),
 			});
 			logger.info(
-				{ tool: mappingEntry.tool, success: wasmResult.success, outputPreview: outputText.slice(0, 100) },
+				{
+					tool: mappingEntry.tool,
+					success: wasmResult.success,
+					outputPreview: outputText.slice(0, 100),
+				},
 				"[mcp] WASM tool execution completed"
 			);
 			return;

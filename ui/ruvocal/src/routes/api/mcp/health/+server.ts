@@ -358,7 +358,11 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 					return res;
 				}
 			} catch (sdkSseError) {
-				try { await client?.close(); } catch { /* ignore */ }
+				try {
+					await client?.close();
+				} catch {
+					/* ignore */
+				}
 			}
 
 			// Both SSE approaches failed

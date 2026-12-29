@@ -104,86 +104,86 @@ The `RvfCollection<T>` class implements the full MongoDB Collection interface us
 
 ```typescript
 class RvfCollection<T> {
-    // CRUD
-    findOne(filter, options?): Promise<T | null>;
-    find(filter, options?): RvfCursor<T>;
-    insertOne(doc): Promise<{ insertedId: ObjectId }>;
-    insertMany(docs): Promise<{ insertedIds: ObjectId[] }>;
-    updateOne(filter, update, options?): Promise<UpdateResult>;
-    updateMany(filter, update): Promise<UpdateResult>;
-    deleteOne(filter): Promise<DeleteResult>;
-    deleteMany(filter): Promise<DeleteResult>;
-    countDocuments(filter?): Promise<number>;
-    distinct(field, filter?): Promise<unknown[]>;
-    bulkWrite(ops): Promise<BulkWriteResult>;
-    findOneAndUpdate(filter, update, options?): Promise<{ value: T | null }>;
-    findOneAndDelete(filter): Promise<{ value: T | null }>;
+	// CRUD
+	findOne(filter, options?): Promise<T | null>;
+	find(filter, options?): RvfCursor<T>;
+	insertOne(doc): Promise<{ insertedId: ObjectId }>;
+	insertMany(docs): Promise<{ insertedIds: ObjectId[] }>;
+	updateOne(filter, update, options?): Promise<UpdateResult>;
+	updateMany(filter, update): Promise<UpdateResult>;
+	deleteOne(filter): Promise<DeleteResult>;
+	deleteMany(filter): Promise<DeleteResult>;
+	countDocuments(filter?): Promise<number>;
+	distinct(field, filter?): Promise<unknown[]>;
+	bulkWrite(ops): Promise<BulkWriteResult>;
+	findOneAndUpdate(filter, update, options?): Promise<{ value: T | null }>;
+	findOneAndDelete(filter): Promise<{ value: T | null }>;
 
-    // Aggregation
-    aggregate(pipeline, options?): { next(): Promise<T | null>; toArray(): Promise<T[]> };
+	// Aggregation
+	aggregate(pipeline, options?): { next(): Promise<T | null>; toArray(): Promise<T[]> };
 
-    // Indexes (no-ops — in-memory store doesn't need them)
-    createIndex(spec, options?): Promise<void>;
-    listIndexes(): { toArray(): Promise<IndexInfo[]> };
+	// Indexes (no-ops — in-memory store doesn't need them)
+	createIndex(spec, options?): Promise<void>;
+	listIndexes(): { toArray(): Promise<IndexInfo[]> };
 
-    // Multi-tenant
-    forTenant(tenantId: string): RvfCollection<T>;
+	// Multi-tenant
+	forTenant(tenantId: string): RvfCollection<T>;
 }
 ```
 
 ### Query Operators Implemented
 
-| Operator | Description |
-|----------|-------------|
-| `$or` | Logical OR |
-| `$and` | Logical AND |
-| `$not` | Logical NOT |
-| `$exists` | Field existence |
-| `$gt`, `$gte`, `$lt`, `$lte` | Comparison |
-| `$ne` | Not equal |
-| `$in`, `$nin` | Array membership |
-| `$regex`, `$options` | Regular expression |
+| Operator                     | Description        |
+| ---------------------------- | ------------------ |
+| `$or`                        | Logical OR         |
+| `$and`                       | Logical AND        |
+| `$not`                       | Logical NOT        |
+| `$exists`                    | Field existence    |
+| `$gt`, `$gte`, `$lt`, `$lte` | Comparison         |
+| `$ne`                        | Not equal          |
+| `$in`, `$nin`                | Array membership   |
+| `$regex`, `$options`         | Regular expression |
 
 ### Update Operators Implemented
 
-| Operator | Description |
-|----------|-------------|
-| `$set` | Set field value |
-| `$unset` | Remove field |
-| `$inc` | Increment numeric field |
-| `$push` | Push to array (with `$each`) |
-| `$pull` | Remove from array |
-| `$addToSet` | Add unique to array |
-| `$setOnInsert` | Set on upsert only |
+| Operator       | Description                  |
+| -------------- | ---------------------------- |
+| `$set`         | Set field value              |
+| `$unset`       | Remove field                 |
+| `$inc`         | Increment numeric field      |
+| `$push`        | Push to array (with `$each`) |
+| `$pull`        | Remove from array            |
+| `$addToSet`    | Add unique to array          |
+| `$setOnInsert` | Set on upsert only           |
 
 ### Cursor API
 
 ```typescript
 class RvfCursor<T> {
-    sort(spec): this;
-    limit(n): this;
-    skip(n): this;
-    project<U>(spec): RvfCursor<U>;
-    batchSize(n): this;
-    map<U>(fn): RvfCursor<U>;
-    toArray(): Promise<T[]>;
-    hasNext(): Promise<boolean>;
-    next(): Promise<T | null>;
-    tryNext(): Promise<T | null>;
-    [Symbol.asyncIterator](): AsyncGenerator<T>;
+	sort(spec): this;
+	limit(n): this;
+	skip(n): this;
+	project<U>(spec): RvfCursor<U>;
+	batchSize(n): this;
+	map<U>(fn): RvfCursor<U>;
+	toArray(): Promise<T[]>;
+	hasNext(): Promise<boolean>;
+	next(): Promise<T | null>;
+	tryNext(): Promise<T | null>;
+	[Symbol.asyncIterator](): AsyncGenerator<T>;
 }
 ```
 
 ### Aggregation Pipeline Stages
 
-| Stage | Description |
-|-------|-------------|
-| `$match` | Filter documents |
-| `$sort` | Sort results |
-| `$limit` | Limit result count |
-| `$skip` | Skip results |
-| `$project` | Include/exclude fields |
-| `$group` | Group with `$sum`, `$count` |
+| Stage      | Description                 |
+| ---------- | --------------------------- |
+| `$match`   | Filter documents            |
+| `$sort`    | Sort results                |
+| `$limit`   | Limit result count          |
+| `$skip`    | Skip results                |
+| `$project` | Include/exclude fields      |
+| `$group`   | Group with `$sum`, `$count` |
 
 ## Multi-Tenant Support
 
@@ -201,23 +201,23 @@ await tenantConvs.insertOne({ title: "Hello" });
 await conversations.findOne({ title: "Hello" }); // null
 
 // Stats
-listTenants();      // ["tenant-abc"]
-getTenantStats();   // { "tenant-abc": { collections: 1, documents: 1 } }
+listTenants(); // ["tenant-abc"]
+getTenantStats(); // { "tenant-abc": { collections: 1, documents: 1 } }
 ```
 
 Tenant data is persisted separately in the RVF file under the `tenants` key.
 
 ## Performance Benchmarks (47 tests, all passing)
 
-| Operation | Dataset | Time | Throughput |
-|-----------|---------|------|------------|
-| Insert | 10,000 docs | 63ms | ~159k ops/s |
-| Find (range) | 10,000 docs | 5ms | 1,000 results |
-| UpdateMany | 10,000 docs | 15ms | 5,000 matched |
-| Aggregate | 10,000 docs | 28ms | match+sort+limit |
-| Concurrent (5 ops) | 1,000 docs | 1.9ms | mixed read/write |
-| Multi-tenant insert | 10×1,000 docs | 25ms | 10 tenants |
-| Single tenant query | 1,000 docs | 0.5ms | 499 results |
+| Operation           | Dataset       | Time  | Throughput       |
+| ------------------- | ------------- | ----- | ---------------- |
+| Insert              | 10,000 docs   | 63ms  | ~159k ops/s      |
+| Find (range)        | 10,000 docs   | 5ms   | 1,000 results    |
+| UpdateMany          | 10,000 docs   | 15ms  | 5,000 matched    |
+| Aggregate           | 10,000 docs   | 28ms  | match+sort+limit |
+| Concurrent (5 ops)  | 1,000 docs    | 1.9ms | mixed read/write |
+| Multi-tenant insert | 10×1,000 docs | 25ms  | 10 tenants       |
+| Single tenant query | 1,000 docs    | 0.5ms | 499 results      |
 
 ## Test Coverage
 
@@ -236,14 +236,14 @@ Tenant data is persisted separately in the RVF file under the `tenants` key.
 
 ## Files Modified
 
-| File | Change |
-|------|--------|
-| `src/lib/server/database/rvf.ts` | NEW — RVF document store (850+ lines) |
-| `src/lib/server/database.ts` | REWRITTEN — Uses RvfCollection instead of MongoDB |
-| `src/lib/server/config.ts` | MODIFIED — RvfCollection types |
-| `src/lib/migrations/migrations.ts` | REWRITTEN — No MongoDB sessions/transactions |
-| `scripts/setups/vitest-setup-server.ts` | REWRITTEN — No MongoMemoryServer |
-| `src/lib/server/database/__tests__/rvf.spec.ts` | NEW — 47 tests + benchmarks |
+| File                                            | Change                                            |
+| ----------------------------------------------- | ------------------------------------------------- |
+| `src/lib/server/database/rvf.ts`                | NEW — RVF document store (850+ lines)             |
+| `src/lib/server/database.ts`                    | REWRITTEN — Uses RvfCollection instead of MongoDB |
+| `src/lib/server/config.ts`                      | MODIFIED — RvfCollection types                    |
+| `src/lib/migrations/migrations.ts`              | REWRITTEN — No MongoDB sessions/transactions      |
+| `scripts/setups/vitest-setup-server.ts`         | REWRITTEN — No MongoMemoryServer                  |
+| `src/lib/server/database/__tests__/rvf.spec.ts` | NEW — 47 tests + benchmarks                       |
 
 ## Environment Variables
 
@@ -262,16 +262,16 @@ OPENAI_BASE_URL=https://openrouter.ai/api/v1
 
 ## Benefits
 
-| Aspect | MongoDB (upstream) | RVF Store (RuVocal) |
-|--------|-------------------|---------------------|
-| **Dependencies** | MongoDB server required | Zero — pure TypeScript |
-| **Container size** | +500MB for MongoDB | 0 extra |
-| **Persistence** | Network database | Single JSON file |
-| **Startup time** | Seconds (connection) | Instant |
-| **Multi-tenant** | Not built-in | Native tenant isolation |
-| **Backup** | mongodump | cp ruvocal.rvf.json |
-| **UI customization** | Cannot modify upstream | Full SvelteKit source |
-| **Test speed** | MongoMemoryServer (~2s) | In-memory (~300ms) |
+| Aspect               | MongoDB (upstream)      | RVF Store (RuVocal)     |
+| -------------------- | ----------------------- | ----------------------- |
+| **Dependencies**     | MongoDB server required | Zero — pure TypeScript  |
+| **Container size**   | +500MB for MongoDB      | 0 extra                 |
+| **Persistence**      | Network database        | Single JSON file        |
+| **Startup time**     | Seconds (connection)    | Instant                 |
+| **Multi-tenant**     | Not built-in            | Native tenant isolation |
+| **Backup**           | mongodump               | cp ruvocal.rvf.json     |
+| **UI customization** | Cannot modify upstream  | Full SvelteKit source   |
+| **Test speed**       | MongoMemoryServer (~2s) | In-memory (~300ms)      |
 
 ## Risks
 

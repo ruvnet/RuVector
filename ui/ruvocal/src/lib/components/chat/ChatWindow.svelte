@@ -692,7 +692,9 @@
 							{#if modelSupportsTools}
 								<button
 									type="button"
-									class="btn absolute bottom-2 flex items-center gap-1 self-end rounded-full border px-2.5 py-1 text-xs font-semibold transition-all {transcriptionEnabled ? 'right-[4.75rem] sm:right-[4.25rem]' : 'right-10 sm:right-9'} {$settings.autopilotEnabled
+									class="btn absolute bottom-2 flex items-center gap-1 self-end rounded-full border px-2.5 py-1 text-xs font-semibold transition-all {transcriptionEnabled
+										? 'right-[4.75rem] sm:right-[4.25rem]'
+										: 'right-10 sm:right-9'} {$settings.autopilotEnabled
 										? 'animate-pulse-subtle border-emerald-400 bg-emerald-500/90 text-white shadow-lg shadow-emerald-500/30 hover:bg-emerald-500 dark:border-emerald-400 dark:bg-emerald-500/80 dark:shadow-emerald-500/40'
 										: 'border-gray-300 bg-gray-100 text-gray-500 hover:bg-gray-200 hover:text-gray-700 dark:border-gray-500 dark:bg-gray-700 dark:text-gray-400 dark:hover:bg-gray-600 dark:hover:text-gray-200'}"
 									disabled={isReadOnly}
@@ -700,11 +702,13 @@
 										tap();
 										settings.update((s) => ({ ...s, autopilotEnabled: !s.autopilotEnabled }));
 									}}
-									title={$settings.autopilotEnabled ? 'Autopilot ON — AI auto-continues tool calls without asking' : 'Autopilot OFF — AI stops after each tool call'}
+									title={$settings.autopilotEnabled
+										? "Autopilot ON — AI auto-continues tool calls without asking"
+										: "Autopilot OFF — AI stops after each tool call"}
 									aria-label="Toggle autopilot mode"
 								>
 									<IconZap class="size-3.5" />
-									<span>{$settings.autopilotEnabled ? 'AUTO' : 'AUTO'}</span>
+									<span>{$settings.autopilotEnabled ? "AUTO" : "AUTO"}</span>
 								</button>
 							{/if}
 							{#if transcriptionEnabled}

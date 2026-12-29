@@ -1,5 +1,5 @@
 @import "./highlight-js.css";
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap");
 
 @tailwind base;
 @tailwind components;
@@ -18,8 +18,8 @@
 	--rv-text: #f5f3f0;
 	--rv-text2: rgba(255, 255, 255, 0.75);
 	--rv-text3: rgba(255, 255, 255, 0.5);
-	--sans: 'Inter', system-ui, -apple-system, sans-serif;
-	--mono: ui-monospace, 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
+	--sans: "Inter", system-ui, -apple-system, sans-serif;
+	--mono: ui-monospace, "SF Mono", "Cascadia Code", "Fira Code", monospace;
 }
 
 html,
@@ -36,7 +36,7 @@ body {
 
 /* Subtle radial gold glow at center (like pi.ruv.io) */
 .dark body::after {
-	content: '';
+	content: "";
 	position: fixed;
 	top: 50%;
 	left: 50%;
@@ -50,25 +50,57 @@ body {
 
 /* Pi.ruv.io animations */
 @keyframes pulse-glow {
-	0%, 100% { opacity: 0.8; filter: drop-shadow(0 0 6px var(--rv-gold)); }
-	50% { opacity: 0.5; filter: drop-shadow(0 0 2px var(--rv-gold)); }
+	0%,
+	100% {
+		opacity: 0.8;
+		filter: drop-shadow(0 0 6px var(--rv-gold));
+	}
+	50% {
+		opacity: 0.5;
+		filter: drop-shadow(0 0 2px var(--rv-gold));
+	}
 }
 
 @keyframes pixelIn {
-	0% { filter: blur(8px); opacity: 0; transform: scale(1.1); }
-	30% { filter: blur(4px); opacity: 0.5; }
-	60% { filter: blur(1px); opacity: 0.8; }
-	100% { filter: blur(0); opacity: 1; transform: scale(1); }
+	0% {
+		filter: blur(8px);
+		opacity: 0;
+		transform: scale(1.1);
+	}
+	30% {
+		filter: blur(4px);
+		opacity: 0.5;
+	}
+	60% {
+		filter: blur(1px);
+		opacity: 0.8;
+	}
+	100% {
+		filter: blur(0);
+		opacity: 1;
+		transform: scale(1);
+	}
 }
 
 @keyframes charReveal {
-	from { opacity: 0; color: var(--rv-gold-dim); }
-	to { opacity: 1; color: var(--rv-gold); }
+	from {
+		opacity: 0;
+		color: var(--rv-gold-dim);
+	}
+	to {
+		opacity: 1;
+		color: var(--rv-gold);
+	}
 }
 
 @keyframes float {
-	0%, 100% { transform: translateY(0); }
-	50% { transform: translateY(-4px); }
+	0%,
+	100% {
+		transform: translateY(0);
+	}
+	50% {
+		transform: translateY(-4px);
+	}
 }
 
 /* Pi.ruv.io text glow effect */

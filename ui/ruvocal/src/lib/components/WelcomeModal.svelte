@@ -31,13 +31,12 @@
 				automation assistant.
 			</p>
 			<p class="mt-3 text-[15px] leading-relaxed">
-				Powered by AI models with MCP tool integration for search, analysis, and workflow
-				execution.
+				Powered by AI models with MCP tool integration for search, analysis, and workflow execution.
 			</p>
 		</div>
 
 		<button
-			class="w-full rounded-xl bg-gold-500 px-5 py-2.5 text-base font-medium text-gray-900 transition-all hover:bg-gold-400 hover:shadow-[0_0_50px_rgba(232,166,52,0.2)] hover:-translate-y-0.5 dark:bg-gold-500 dark:hover:bg-gold-400"
+			class="w-full rounded-xl bg-gold-500 px-5 py-2.5 text-base font-medium text-gray-900 transition-all hover:-translate-y-0.5 hover:bg-gold-400 hover:shadow-[0_0_50px_rgba(232,166,52,0.2)] dark:bg-gold-500 dark:hover:bg-gold-400"
 			onclick={close}
 		>
 			Start chatting

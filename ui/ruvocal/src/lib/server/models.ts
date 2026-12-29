@@ -383,9 +383,7 @@ const buildModels = async (): Promise<ProcessedModel[]> => {
 			const filteredAndOrdered: ModelConfig[] = [];
 			for (const override of overrides) {
 				const matchKey = override.name?.trim() || override.id?.trim() || "";
-				const found = modelsRaw.find(
-					(model) => model.id === matchKey || model.name === matchKey
-				);
+				const found = modelsRaw.find((model) => model.id === matchKey || model.name === matchKey);
 				if (found) {
 					const { id, name, ...rest } = override;
 					void id;

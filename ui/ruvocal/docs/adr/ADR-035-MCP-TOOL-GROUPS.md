@@ -18,20 +18,20 @@ Reorganize all tools into **12 logical groups** that can be independently enable
 
 ### Tool Groups
 
-| Group | Source | Tools | Default | Env Var |
-|-------|--------|-------|---------|---------|
-| **core** | built-in | search, web_research, guidance | always on | — |
-| **intelligence** | ruvector | ~10 | enabled | `MCP_GROUP_INTELLIGENCE` |
-| **agents** | ruflo | ~50 | enabled | `MCP_GROUP_AGENTS` |
-| **memory** | ruflo | ~25 | enabled | `MCP_GROUP_MEMORY` |
-| **devtools** | ruflo | ~60 | enabled | `MCP_GROUP_DEVTOOLS` |
-| **security** | ruflo | ~25 | disabled | `MCP_GROUP_SECURITY` |
-| **browser** | ruflo | ~23 | disabled | `MCP_GROUP_BROWSER` |
-| **neural** | ruflo | ~20 | disabled | `MCP_GROUP_NEURAL` |
-| **agentic-flow** | agentic-flow@alpha | 15 | disabled | `MCP_GROUP_AGENTIC_FLOW` |
-| **claude-code** | claude mcp serve | varies | disabled | `MCP_GROUP_CLAUDE_CODE` |
-| **gemini** | gemini-mcp-server | varies | disabled | `MCP_GROUP_GEMINI` |
-| **codex** | @openai/codex | varies | disabled | `MCP_GROUP_CODEX` |
+| Group            | Source             | Tools                          | Default   | Env Var                  |
+| ---------------- | ------------------ | ------------------------------ | --------- | ------------------------ |
+| **core**         | built-in           | search, web_research, guidance | always on | —                        |
+| **intelligence** | ruvector           | ~10                            | enabled   | `MCP_GROUP_INTELLIGENCE` |
+| **agents**       | ruflo              | ~50                            | enabled   | `MCP_GROUP_AGENTS`       |
+| **memory**       | ruflo              | ~25                            | enabled   | `MCP_GROUP_MEMORY`       |
+| **devtools**     | ruflo              | ~60                            | enabled   | `MCP_GROUP_DEVTOOLS`     |
+| **security**     | ruflo              | ~25                            | disabled  | `MCP_GROUP_SECURITY`     |
+| **browser**      | ruflo              | ~23                            | disabled  | `MCP_GROUP_BROWSER`      |
+| **neural**       | ruflo              | ~20                            | disabled  | `MCP_GROUP_NEURAL`       |
+| **agentic-flow** | agentic-flow@alpha | 15                             | disabled  | `MCP_GROUP_AGENTIC_FLOW` |
+| **claude-code**  | claude mcp serve   | varies                         | disabled  | `MCP_GROUP_CLAUDE_CODE`  |
+| **gemini**       | gemini-mcp-server  | varies                         | disabled  | `MCP_GROUP_GEMINI`       |
+| **codex**        | @openai/codex      | varies                         | disabled  | `MCP_GROUP_CODEX`        |
 
 ### Architecture
 
@@ -92,6 +92,7 @@ guidance(topic="tool", tool_name="ruflo__memory_search") → specific tool docs
 ```
 
 The system prompt instructs the AI to call `guidance` when:
+
 - Unsure which tool to use
 - User asks "what can you do?"
 - Needs to learn a specific tool group before using it
@@ -100,27 +101,28 @@ The system prompt instructs the AI to call `guidance` when:
 
 `agentic-flow@alpha` (npm package) provides 15 tools:
 
-| Tool | Description |
-|------|-------------|
-| `agentic_flow_agent` | Execute any of 66+ specialized agents |
-| `agentic_flow_list_agents` | List available agent types |
-| `agentic_flow_create_agent` | Create custom agents |
-| `agentic_flow_list_all_agents` | List with sources |
-| `agentic_flow_agent_info` | Get agent details |
-| `agentic_flow_check_conflicts` | Agent conflict detection |
-| `agentic_flow_optimize_model` | Auto-select best model |
-| `agent_booster_edit_file` | 352x faster code editing |
-| `agent_booster_batch_edit` | Multi-file refactoring |
-| `agent_booster_parse_markdown` | LLM output parsing |
-| `agentdb_stats` | Database statistics |
-| `agentdb_pattern_store` | Store reasoning patterns |
-| `agentdb_pattern_search` | Search similar patterns |
-| `agentdb_pattern_stats` | Pattern analytics |
-| `agentdb_clear_cache` | Clear query cache |
+| Tool                           | Description                           |
+| ------------------------------ | ------------------------------------- |
+| `agentic_flow_agent`           | Execute any of 66+ specialized agents |
+| `agentic_flow_list_agents`     | List available agent types            |
+| `agentic_flow_create_agent`    | Create custom agents                  |
+| `agentic_flow_list_all_agents` | List with sources                     |
+| `agentic_flow_agent_info`      | Get agent details                     |
+| `agentic_flow_check_conflicts` | Agent conflict detection              |
+| `agentic_flow_optimize_model`  | Auto-select best model                |
+| `agent_booster_edit_file`      | 352x faster code editing              |
+| `agent_booster_batch_edit`     | Multi-file refactoring                |
+| `agent_booster_parse_markdown` | LLM output parsing                    |
+| `agentdb_stats`                | Database statistics                   |
+| `agentdb_pattern_store`        | Store reasoning patterns              |
+| `agentdb_pattern_search`       | Search similar patterns               |
+| `agentdb_pattern_stats`        | Pattern analytics                     |
+| `agentdb_clear_cache`          | Clear query cache                     |
 
 ## Configuration Examples
 
 ### Minimal (research assistant)
+
 ```env
 MCP_GROUP_INTELLIGENCE=false
 MCP_GROUP_AGENTS=false
@@ -130,6 +132,7 @@ MCP_GROUP_DEVTOOLS=false
 ```
 
 ### Developer workstation
+
 ```env
 MCP_GROUP_INTELLIGENCE=true
 MCP_GROUP_AGENTS=true
@@ -139,6 +142,7 @@ MCP_GROUP_AGENTIC_FLOW=true   # agent execution + boosted editing
 ```
 
 ### Full capabilities
+
 ```env
 MCP_GROUP_INTELLIGENCE=true
 MCP_GROUP_AGENTS=true
@@ -156,16 +160,17 @@ ANTHROPIC_API_KEY=sk-ant-...
 
 ## API Endpoints
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | System health with group status |
-| `/groups` | GET | Detailed group info with tool counts |
-| `/models` | GET | Available LLM models |
-| `/mcp` | POST | MCP JSON-RPC (tools/list, tools/call) |
+| Endpoint  | Method | Description                           |
+| --------- | ------ | ------------------------------------- |
+| `/health` | GET    | System health with group status       |
+| `/groups` | GET    | Detailed group info with tool counts  |
+| `/models` | GET    | Available LLM models                  |
+| `/mcp`    | POST   | MCP JSON-RPC (tools/list, tools/call) |
 
 ## Consequences
 
 ### Positive
+
 - AI sees only relevant tools (20-50 instead of 300+), improving tool selection accuracy
 - Unused backends don't start, saving memory and CPU
 - `guidance` tool provides structured discoverability
@@ -173,10 +178,12 @@ ANTHROPIC_API_KEY=sk-ant-...
 - New backends/groups can be added without touching existing code
 
 ### Negative
+
 - Some tools appear in multiple potential groups (e.g., ruflo `hooks_*` in both intelligence and devtools) — resolved by prefix matching
 - Group boundaries are somewhat arbitrary for the ruflo "Uncategorized" tools
 
 ### Mitigations
+
 - `guidance` tool helps AI navigate regardless of how tools are grouped
 - `/groups` endpoint lets operators inspect what's actually active
 

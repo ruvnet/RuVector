@@ -151,13 +151,18 @@ export async function* runMcpFlow({
 			};
 		}
 	)?.mcp;
-	const wasmToolsFromClient = Array.isArray(reqMcpForWasm?.wasmTools) ? reqMcpForWasm.wasmTools : [];
+	const wasmToolsFromClient = Array.isArray(reqMcpForWasm?.wasmTools)
+		? reqMcpForWasm.wasmTools
+		: [];
 	// Always have WASM tools available (default file tools are added server-side)
 	const hasWasmTools = true;
 
 	if (wasmToolsFromClient.length > 0) {
 		logger.info(
-			{ wasmToolCount: wasmToolsFromClient.length, wasmToolNames: wasmToolsFromClient.map((t) => t.name) },
+			{
+				wasmToolCount: wasmToolsFromClient.length,
+				wasmToolNames: wasmToolsFromClient.map((t) => t.name),
+			},
 			"[mcp] WASM tools detected from client"
 		);
 	}
@@ -190,7 +195,10 @@ export async function* runMcpFlow({
 	}
 	// Only return early if no HTTP servers AND no WASM tools
 	if (servers.length === 0 && !hasWasmTools) {
-		logger.warn({}, "[mcp] all selected MCP servers rejected by URL safety guard and no WASM tools");
+		logger.warn(
+			{},
+			"[mcp] all selected MCP servers rejected by URL safety guard and no WASM tools"
+		);
 		return "not_applicable";
 	}
 
@@ -348,7 +356,10 @@ Examples: {"tool": "read_file"}, {"tool": "brain_search"}, {"tool": "gallery_loa
 					type: "object",
 					properties: {
 						tool: { type: "string" },
-						category: { type: "string", enum: ["all", "files", "memory", "tasks", "search", "brain", "gallery", "witness"] },
+						category: {
+							type: "string",
+							enum: ["all", "files", "memory", "tasks", "search", "brain", "gallery", "witness"],
+						},
 					},
 				},
 			},
@@ -557,7 +568,16 @@ Example: {"id": "development-agent"}`,
 					properties: {
 						id: {
 							type: "string",
-							enum: ["development-agent", "research-agent", "security-agent", "multi-agent-orchestrator", "sona-learning-agent", "agi-container-builder", "witness-auditor", "minimal-agent"]
+							enum: [
+								"development-agent",
+								"research-agent",
+								"security-agent",
+								"multi-agent-orchestrator",
+								"sona-learning-agent",
+								"agi-container-builder",
+								"witness-auditor",
+								"minimal-agent",
+							],
 						},
 					},
 					required: ["id"],
@@ -730,7 +750,10 @@ Example: {"query": "security"}`,
 		let baseModelId = targetModel.id ?? targetModel.name;
 		if (baseModelId.startsWith("models/")) {
 			baseModelId = baseModelId.replace(/^models\//, "");
-			logger.debug({ original: targetModel.id, stripped: baseModelId }, "[mcp] stripped models/ prefix from model ID");
+			logger.debug(
+				{ original: targetModel.id, stripped: baseModelId },
+				"[mcp] stripped models/ prefix from model ID"
+			);
 		}
 		const modelIdWithProvider =
 			provider && provider !== "auto" ? `${baseModelId}:${provider}` : baseModelId;
@@ -753,7 +776,14 @@ Example: {"query": "security"}`,
 			tools: oaTools,
 			tool_choice: "auto",
 		};
-		logger.info({ model: modelIdWithProvider, toolCount: oaTools.length, toolNames: oaTools.slice(0, 5).map(t => t.function?.name) }, "[mcp] completion base config");
+		logger.info(
+			{
+				model: modelIdWithProvider,
+				toolCount: oaTools.length,
+				toolNames: oaTools.slice(0, 5).map((t) => t.function?.name),
+			},
+			"[mcp] completion base config"
+		);
 
 		const toPrimitive = (value: unknown) => {
 			if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
@@ -828,14 +858,20 @@ Example: {"query": "security"}`,
 
 					// Check if this is an assistant message with tool_calls
 					if (msg.role === "assistant" && msgAny.tool_calls) {
-						const toolCalls = msgAny.tool_calls as Array<{ id: string; function: { name: string; arguments: string } }>;
+						const toolCalls = msgAny.tool_calls as Array<{
+							id: string;
+							function: { name: string; arguments: string };
+						}>;
 
 						// Collect all following tool result messages
 						const toolResults: Array<{ call_id: string; name: string; result: string }> = [];
 						let j = i + 1;
 						while (j < messagesOpenAI.length && messagesOpenAI[j].role === "tool") {
-							const toolMsg = messagesOpenAI[j] as unknown as { tool_call_id: string; content: string };
-							const matchingCall = toolCalls.find(tc => tc.id === toolMsg.tool_call_id);
+							const toolMsg = messagesOpenAI[j] as unknown as {
+								tool_call_id: string;
+								content: string;
+							};
+							const matchingCall = toolCalls.find((tc) => tc.id === toolMsg.tool_call_id);
 							toolResults.push({
 								call_id: toolMsg.tool_call_id,
 								name: matchingCall?.function?.name ?? "unknown",
@@ -853,9 +889,9 @@ Example: {"query": "security"}`,
 							}
 
 							// Add tool results as a user message (Gemini workaround)
-							const toolResultContent = toolResults.map(tr =>
-								`[Tool Result: ${tr.name}]\n${tr.result}`
-							).join("\n\n");
+							const toolResultContent = toolResults
+								.map((tr) => `[Tool Result: ${tr.name}]\n${tr.result}`)
+								.join("\n\n");
 							finalMessages.push({ role: "user", content: toolResultContent });
 
 							i = j; // Skip past the tool messages we processed
@@ -870,7 +906,10 @@ Example: {"query": "security"}`,
 					i++;
 				}
 
-				logger.info({ originalCount: messagesOpenAI.length, transformedCount: finalMessages.length }, "[mcp] Gemini: transformed tool messages");
+				logger.info(
+					{ originalCount: messagesOpenAI.length, transformedCount: finalMessages.length },
+					"[mcp] Gemini: transformed tool messages"
+				);
 			}
 
 			const completionRequest: ChatCompletionCreateParamsStreaming = {
@@ -915,14 +954,19 @@ Example: {"query": "security"}`,
 				const chunkToolCalls = delta.tool_calls ?? [];
 				// Log raw delta for debugging Gemini tool call format
 				if (chunkToolCalls.length > 0 || (delta as Record<string, unknown>).functionCall) {
-					logger.info({
-						rawDelta: JSON.stringify(delta).slice(0, 500),
-						toolCallsLength: chunkToolCalls.length,
-						hasFunctionCall: !!(delta as Record<string, unknown>).functionCall
-					}, "[mcp] raw streaming delta with tool info");
+					logger.info(
+						{
+							rawDelta: JSON.stringify(delta).slice(0, 500),
+							toolCallsLength: chunkToolCalls.length,
+							hasFunctionCall: !!(delta as Record<string, unknown>).functionCall,
+						},
+						"[mcp] raw streaming delta with tool info"
+					);
 				}
 				// Handle Gemini's native functionCall format (not OpenAI tool_calls)
-				const geminiFC = (delta as Record<string, unknown>).functionCall as { name?: string; args?: Record<string, unknown> } | undefined;
+				const geminiFC = (delta as Record<string, unknown>).functionCall as
+					| { name?: string; args?: Record<string, unknown> }
+					| undefined;
 				if (geminiFC?.name) {
 					sawToolCall = true;
 					const current = toolCallState[0] ?? { arguments: "" };
@@ -932,7 +976,10 @@ Example: {"query": "security"}`,
 					}
 					current.id = current.id || `gemini_${Date.now()}`;
 					toolCallState[0] = current;
-					logger.info({ name: geminiFC.name, args: geminiFC.args }, "[mcp] Gemini native functionCall detected");
+					logger.info(
+						{ name: geminiFC.name, args: geminiFC.args },
+						"[mcp] Gemini native functionCall detected"
+					);
 				}
 				if (chunkToolCalls.length > 0) {
 					sawToolCall = true;
@@ -954,11 +1001,25 @@ Example: {"query": "security"}`,
 							} else if (typeof rawArgs === "object") {
 								// Gemini sends args as object - stringify it
 								current.arguments = JSON.stringify(rawArgs);
-								logger.info({ argsType: "object", args: rawArgs }, "[mcp] tool_call arguments received as object");
+								logger.info(
+									{ argsType: "object", args: rawArgs },
+									"[mcp] tool_call arguments received as object"
+								);
 							}
 						}
 						toolCallState[index] = current;
-						logger.debug({ index, id: toolCall.id, name: toolCall.function?.name, argsChunk: typeof rawArgs === "string" ? rawArgs?.slice(0, 100) : JSON.stringify(rawArgs)?.slice(0, 100) }, "[mcp] tool_call chunk processed");
+						logger.debug(
+							{
+								index,
+								id: toolCall.id,
+								name: toolCall.function?.name,
+								argsChunk:
+									typeof rawArgs === "string"
+										? rawArgs?.slice(0, 100)
+										: JSON.stringify(rawArgs)?.slice(0, 100),
+							},
+							"[mcp] tool_call chunk processed"
+						);
 					}
 					if (!firstToolDeltaLogged) {
 						try {
@@ -1040,7 +1101,13 @@ Example: {"query": "security"}`,
 				}
 			}
 			logger.info(
-				{ sawToolCalls: Object.keys(toolCallState).length > 0, toolCallCount: Object.keys(toolCallState).length, tokens: tokenCount, loop, autopilot },
+				{
+					sawToolCalls: Object.keys(toolCallState).length > 0,
+					toolCallCount: Object.keys(toolCallState).length,
+					tokens: tokenCount,
+					loop,
+					autopilot,
+				},
 				"[mcp] completion stream closed"
 			);
 
@@ -1063,14 +1130,17 @@ Example: {"query": "security"}`,
 			}
 
 			if (Object.keys(toolCallState).length > 0) {
-				logger.info({
-					toolCallState: Object.entries(toolCallState).map(([idx, c]) => ({
-						index: idx,
-						id: c?.id ?? "(missing)",
-						name: c?.name ?? "(missing)",
-						argsPreview: (c?.arguments ?? "").slice(0, 200)
-					}))
-				}, "[mcp] streaming tool calls accumulated");
+				logger.info(
+					{
+						toolCallState: Object.entries(toolCallState).map(([idx, c]) => ({
+							index: idx,
+							id: c?.id ?? "(missing)",
+							name: c?.name ?? "(missing)",
+							argsPreview: (c?.arguments ?? "").slice(0, 200),
+						})),
+					},
+					"[mcp] streaming tool calls accumulated"
+				);
 				// If any streamed call is missing id, perform a quick non-stream retry to recover full tool_calls with ids
 				const missingId = Object.values(toolCallState).some((c) => c?.name && !c?.id);
 				let calls: NormalizedToolCall[];
@@ -1092,39 +1162,49 @@ Example: {"query": "security"}`,
 					);
 					const rawMessage = nonStream.choices?.[0]?.message as unknown as Record<string, unknown>;
 					// Log full raw message to see Gemini's actual format
-					logger.info({
-						rawMessageKeys: Object.keys(rawMessage || {}),
-						rawMessageJson: JSON.stringify(rawMessage).slice(0, 1000),
-						finishReason: nonStream.choices?.[0]?.finish_reason
-					}, "[mcp] non-stream FULL raw message from API");
+					logger.info(
+						{
+							rawMessageKeys: Object.keys(rawMessage || {}),
+							rawMessageJson: JSON.stringify(rawMessage).slice(0, 1000),
+							finishReason: nonStream.choices?.[0]?.finish_reason,
+						},
+						"[mcp] non-stream FULL raw message from API"
+					);
 
 					// Check for Gemini's native functionCall format
-					const geminiFunctionCall = rawMessage?.functionCall as { name?: string; args?: Record<string, unknown> } | undefined;
+					const geminiFunctionCall = rawMessage?.functionCall as
+						| { name?: string; args?: Record<string, unknown> }
+						| undefined;
 					let tc = nonStream.choices?.[0]?.message?.tool_calls ?? [];
 
 					// If no tool_calls but has functionCall (Gemini native format)
 					if (tc.length === 0 && geminiFunctionCall?.name) {
 						logger.info({ geminiFunctionCall }, "[mcp] using Gemini native functionCall format");
-						tc = [{
-							id: `gemini_${Date.now()}`,
-							type: "function" as const,
-							function: {
-								name: geminiFunctionCall.name,
-								arguments: JSON.stringify(geminiFunctionCall.args ?? {})
-							}
-						}];
+						tc = [
+							{
+								id: `gemini_${Date.now()}`,
+								type: "function" as const,
+								function: {
+									name: geminiFunctionCall.name,
+									arguments: JSON.stringify(geminiFunctionCall.args ?? {}),
+								},
+							},
+						];
 					}
 
 					// Log parsed tool calls
-					logger.info({
-						rawToolCalls: tc.map(t => ({
-							id: t.id,
-							type: t.type,
-							funcName: t.function?.name,
-							funcArgs: t.function?.arguments?.slice(0, 200)
-						})),
-						toolCallCount: tc.length
-					}, "[mcp] non-stream parsed tool_calls");
+					logger.info(
+						{
+							rawToolCalls: tc.map((t) => ({
+								id: t.id,
+								type: t.type,
+								funcName: t.function?.name,
+								funcArgs: t.function?.arguments?.slice(0, 200),
+							})),
+							toolCallCount: tc.length,
+						},
+						"[mcp] non-stream parsed tool_calls"
+					);
 
 					calls = tc.map((t, idx) => {
 						const rawArgs = t.function?.arguments;
@@ -1133,7 +1213,10 @@ Example: {"query": "security"}`,
 							argsStr = rawArgs;
 						} else if (rawArgs && typeof rawArgs === "object") {
 							argsStr = JSON.stringify(rawArgs);
-							logger.info({ argsType: "object" }, "[mcp] non-stream arguments was object, stringified");
+							logger.info(
+								{ argsType: "object" },
+								"[mcp] non-stream arguments was object, stringified"
+							);
 						}
 						return {
 							// Generate ID if Gemini API returns empty ID (known bug)
@@ -1142,7 +1225,10 @@ Example: {"query": "security"}`,
 							arguments: argsStr,
 						};
 					});
-					logger.debug({ calls: calls.map(c => ({ id: c.id, name: c.name, argsLen: c.arguments.length })) }, "[mcp] non-stream tool calls recovered");
+					logger.debug(
+						{ calls: calls.map((c) => ({ id: c.id, name: c.name, argsLen: c.arguments.length })) },
+						"[mcp] non-stream tool calls recovered"
+					);
 				} else {
 					// Allow calls without IDs (Gemini bug) - filter only by name
 					calls = Object.values(toolCallState)
@@ -1154,7 +1240,10 @@ Example: {"query": "security"}`,
 							name: c?.name ?? "",
 							arguments: c?.arguments ?? "",
 						})) as NormalizedToolCall[];
-					logger.debug({ calls: calls.map(c => ({ id: c.id, name: c.name, argsLen: c.arguments.length })) }, "[mcp] stream tool calls with generated IDs");
+					logger.debug(
+						{ calls: calls.map((c) => ({ id: c.id, name: c.name, argsLen: c.arguments.length })) },
+						"[mcp] stream tool calls with generated IDs"
+					);
 				}
 
 				// Include the assistant message with tool_calls so the next round
@@ -1241,25 +1330,47 @@ Example: {"query": "security"}`,
 			// Autopilot auto-continue: if the model stopped to ask a question or
 			// explain what it plans to do instead of calling tools, re-prompt it
 			// to continue executing autonomously.
-			logger.info({ autopilot, loop, maxLoops, contentLength: lastAssistantContent.length }, "[mcp] checking autopilot continuation");
+			logger.info(
+				{ autopilot, loop, maxLoops, contentLength: lastAssistantContent.length },
+				"[mcp] checking autopilot continuation"
+			);
 			if (autopilot && loop < maxLoops - 1) {
 				const trimmed = lastAssistantContent.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, "").trim();
 				const looksLikeQuestion =
 					trimmed.endsWith("?") ||
-					/\b(shall I|should I|would you like|do you want|let me know|can I|please provide|provide a|tell me|specify|what would you|which one|what do you)\b/i.test(trimmed);
+					/\b(shall I|should I|would you like|do you want|let me know|can I|please provide|provide a|tell me|specify|what would you|which one|what do you)\b/i.test(
+						trimmed
+					);
 				const looksLikePartial =
-					/\b(first|next|then|now I'll|I will|let me|I'm going to|here's my plan|for example|you could)\b/i.test(trimmed);
+					/\b(first|next|then|now I'll|I will|let me|I'm going to|here's my plan|for example|you could)\b/i.test(
+						trimmed
+					);
 				// Also check if model is NOT using tools when it should (no definitive answer)
 				const looksLikeWaiting =
 					/\b(I can|I could|I am able to|available tools|here are|options)\b/i.test(trimmed) &&
-					!trimmed.includes("I have") && !trimmed.includes("Here is the") && !trimmed.includes("The result");
+					!trimmed.includes("I have") &&
+					!trimmed.includes("Here is the") &&
+					!trimmed.includes("The result");
 
 				// Early completion detection - model gave a definitive answer
 				const looksComplete =
-					/\b(I have|Here is|Here's|The result|completed|done|finished|summary|in conclusion|to summarize)\b/i.test(trimmed) &&
-					!looksLikeQuestion && !looksLikePartial;
+					/\b(I have|Here is|Here's|The result|completed|done|finished|summary|in conclusion|to summarize)\b/i.test(
+						trimmed
+					) &&
+					!looksLikeQuestion &&
+					!looksLikePartial;
 
-				logger.info({ looksLikeQuestion, looksLikePartial, looksLikeWaiting, looksComplete, trimmedLength: trimmed.length, trimmedPreview: trimmed.slice(0, 200) }, "[mcp] autopilot pattern check");
+				logger.info(
+					{
+						looksLikeQuestion,
+						looksLikePartial,
+						looksLikeWaiting,
+						looksComplete,
+						trimmedLength: trimmed.length,
+						trimmedPreview: trimmed.slice(0, 200),
+					},
+					"[mcp] autopilot pattern check"
+				);
 
 				// Early stop if task looks complete
 				if (looksComplete) {

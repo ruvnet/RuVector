@@ -20,8 +20,7 @@ let pool: pg.Pool | null = null;
 export function getPool(): pg.Pool {
 	if (!pool) {
 		const connectionString =
-			process.env.DATABASE_URL ||
-			"postgresql://ruvocal:ruvocal@localhost:5432/ruvocal";
+			process.env.DATABASE_URL || "postgresql://ruvocal:ruvocal@localhost:5432/ruvocal";
 		pool = new Pool({
 			connectionString,
 			max: 20,
@@ -80,10 +79,7 @@ interface FilterOp {
 	values: unknown[];
 }
 
-function filterToWhere(
-	filter: Record<string, unknown>,
-	startIdx = 1
-): FilterOp {
+function filterToWhere(filter: Record<string, unknown>, startIdx = 1): FilterOp {
 	const clauses: string[] = [];
 	const values: unknown[] = [];
 	let idx = startIdx;
@@ -121,9 +117,7 @@ function filterToWhere(
 			for (const [op, opVal] of Object.entries(ops)) {
 				switch (op) {
 					case "$exists":
-						clauses.push(
-							opVal ? `${col} IS NOT NULL` : `${col} IS NULL`
-						);
+						clauses.push(opVal ? `${col} IS NOT NULL` : `${col} IS NULL`);
 						break;
 					case "$gt":
 						clauses.push(`${col} > $${idx++}`);
@@ -154,8 +148,7 @@ function filterToWhere(
 						values.push(opVal);
 						break;
 					case "$regex": {
-						const flags =
-							ops.$options === "i" ? "~*" : "~";
+						const flags = ops.$options === "i" ? "~*" : "~";
 						clauses.push(`${col}::text ${flags} $${idx++}`);
 						values.push(opVal);
 						break;
@@ -238,22 +231,16 @@ interface UpdateOp {
 	values: unknown[];
 }
 
-function updateToSet(
-	update: Record<string, unknown>,
-	startIdx: number
-): UpdateOp {
+function updateToSet(update: Record<string, unknown>, startIdx: number): UpdateOp {
 	const setClauses: string[] = [];
 	const values: unknown[] = [];
 	let idx = startIdx;
 
-	const setFields =
-		(update.$set as Record<string, unknown>) ?? update;
+	const setFields = (update.$set as Record<string, unknown>) ?? update;
 
 	// If update has no operators, treat the whole thing as $set
 	const hasOperators = Object.keys(update).some((k) => k.startsWith("$"));
-	const fields = hasOperators
-		? (update.$set as Record<string, unknown>) ?? {}
-		: update;
+	const fields = hasOperators ? ((update.$set as Record<string, unknown>) ?? {}) : update;
 
 	for (const [key, val] of Object.entries(fields)) {
 		if (key === "_id") continue; // never update PK
@@ -270,20 +257,14 @@ function updateToSet(
 
 	// Handle $push (append to JSONB array)
 	if (update.$push) {
-		for (const [key, val] of Object.entries(
-			update.$push as Record<string, unknown>
-		)) {
+		for (const [key, val] of Object.entries(update.$push as Record<string, unknown>)) {
 			const col = snakeCase(key);
 			if (typeof val === "object" && val !== null && "$each" in (val as Record<string, unknown>)) {
 				const each = (val as Record<string, unknown>).$each as unknown[];
-				setClauses.push(
-					`"${col}" = "${col}" || $${idx++}::jsonb`
-				);
+				setClauses.push(`"${col}" = "${col}" || $${idx++}::jsonb`);
 				values.push(JSON.stringify(each));
 			} else {
-				setClauses.push(
-					`"${col}" = COALESCE("${col}", '[]'::jsonb) || $${idx++}::jsonb`
-				);
+				setClauses.push(`"${col}" = COALESCE("${col}", '[]'::jsonb) || $${idx++}::jsonb`);
 				values.push(JSON.stringify([val]));
 			}
 		}
@@ -291,9 +272,7 @@ function updateToSet(
 
 	// Handle $inc
 	if (update.$inc) {
-		for (const [key, val] of Object.entries(
-			update.$inc as Record<string, number>
-		)) {
+		for (const [key, val] of Object.entries(update.$inc as Record<string, number>)) {
 			const col = snakeCase(key);
 			setClauses.push(`"${col}" = COALESCE("${col}", 0) + $${idx++}`);
 			values.push(val);
@@ -322,9 +301,7 @@ function updateToSet(
 
 function sortToOrderBy(sort: Record<string, 1 | -1>): string {
 	const parts = Object.entries(sort).map(([key, dir]) => {
-		const col = key.includes(".")
-			? jsonbPath(key)
-			: `"${snakeCase(key)}"`;
+		const col = key.includes(".") ? jsonbPath(key) : `"${snakeCase(key)}"`;
 		return `${col} ${dir === -1 ? "DESC" : "ASC"}`;
 	});
 	return parts.length > 0 ? `ORDER BY ${parts.join(", ")}` : "";
@@ -368,10 +345,7 @@ export class PostgresCollection<T extends Record<string, unknown>> {
 		return result.rows.length > 0 ? this.rowToDoc(result.rows[0]) : null;
 	}
 
-	find(
-		filter: Record<string, unknown> = {},
-		options: FindOptions = {}
-	): PostgresCursor<T> {
+	find(filter: Record<string, unknown> = {}, options: FindOptions = {}): PostgresCursor<T> {
 		return new PostgresCursor<T>(this, filter, options);
 	}
 
@@ -386,10 +360,7 @@ export class PostgresCollection<T extends Record<string, unknown>> {
 
 		const entries = Object.entries(doc).filter(([k]) => k !== "_id");
 		const cols = ["_id", ...entries.map(([k]) => `"${snakeCase(k)}"`)];
-		const placeholders = [
-			"$1",
-			...entries.map((_, i) => `$${i + 2}`),
-		];
+		const placeholders = ["$1", ...entries.map((_, i) => `$${i + 2}`)];
 		const values: unknown[] = [
 			id,
 			...entries.map(([, v]) => {
@@ -454,19 +425,14 @@ export class PostgresCollection<T extends Record<string, unknown>> {
 		return this.deleteOne(filter);
 	}
 
-	async countDocuments(
-		filter: Record<string, unknown> = {}
-	): Promise<number> {
+	async countDocuments(filter: Record<string, unknown> = {}): Promise<number> {
 		const w = filterToWhere(filter);
 		const sql = `SELECT COUNT(*)::int AS count FROM "${this.tableName}" WHERE ${w.text}`;
 		const result = await this.pool.query(sql, w.values);
 		return result.rows[0]?.count ?? 0;
 	}
 
-	async distinct(
-		field: string,
-		filter: Record<string, unknown> = {}
-	): Promise<unknown[]> {
+	async distinct(field: string, filter: Record<string, unknown> = {}): Promise<unknown[]> {
 		const col = `"${snakeCase(field)}"`;
 		const w = filterToWhere(filter);
 		const sql = `SELECT DISTINCT ${col} FROM "${this.tableName}" WHERE ${w.text}`;
@@ -478,10 +444,7 @@ export class PostgresCollection<T extends Record<string, unknown>> {
 		// Basic aggregation support — handle common patterns
 		// For complex pipelines, we'd need a full translator.
 		// For now, log a warning and return empty.
-		logger.warn(
-			{ pipeline, table: this.tableName },
-			"aggregate() called — basic translation only"
-		);
+		logger.warn({ pipeline, table: this.tableName }, "aggregate() called — basic translation only");
 		return [];
 	}
 
@@ -511,9 +474,7 @@ export class PostgresCollection<T extends Record<string, unknown>> {
 		return { value: updated };
 	}
 
-	async findOneAndDelete(
-		filter: Record<string, unknown>
-	): Promise<{ value: T | null }> {
+	async findOneAndDelete(filter: Record<string, unknown>): Promise<{ value: T | null }> {
 		const doc = await this.findOne(filter);
 		if (doc) await this.deleteOne(filter);
 		return { value: doc };
@@ -661,10 +622,7 @@ export class PostgresGridFSBucket {
 		return {
 			async toArray(): Promise<Buffer[]> {
 				const pool = getPool();
-				const result = await pool.query(
-					`SELECT data FROM files WHERE _id = $1`,
-					[fileId]
-				);
+				const result = await pool.query(`SELECT data FROM files WHERE _id = $1`, [fileId]);
 				if (result.rows.length === 0) throw new Error("File not found");
 				return [result.rows[0].data];
 			},

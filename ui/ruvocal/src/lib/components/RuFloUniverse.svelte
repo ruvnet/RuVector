@@ -20,34 +20,50 @@
 
 		// Nodes — tightly clustered around center where RuVector text sits (gold/amber theme)
 		const nodes = [
-			{ x: 0.50, y: 0.50, r: 4, color: "#e8a634" },
+			{ x: 0.5, y: 0.5, r: 4, color: "#e8a634" },
 			{ x: 0.35, y: 0.42, r: 2.5, color: "#f0d89a" },
 			{ x: 0.65, y: 0.42, r: 2.5, color: "#d18a1a" },
 			{ x: 0.38, y: 0.58, r: 2.5, color: "#fbe08c" },
 			{ x: 0.62, y: 0.58, r: 2.5, color: "#ae6817" },
-			{ x: 0.26, y: 0.50, r: 2, color: "#f9cc4f" },
-			{ x: 0.74, y: 0.50, r: 2, color: "#d18a1a" },
+			{ x: 0.26, y: 0.5, r: 2, color: "#f9cc4f" },
+			{ x: 0.74, y: 0.5, r: 2, color: "#d18a1a" },
 			{ x: 0.44, y: 0.35, r: 2, color: "#fdf0c8" },
 			{ x: 0.56, y: 0.65, r: 2, color: "#e8a634" },
-			{ x: 0.30, y: 0.62, r: 1.8, color: "#f0d89a" },
-			{ x: 0.70, y: 0.62, r: 1.8, color: "#ae6817" },
-			{ x: 0.42, y: 0.70, r: 1.8, color: "#fbe08c" },
+			{ x: 0.3, y: 0.62, r: 1.8, color: "#f0d89a" },
+			{ x: 0.7, y: 0.62, r: 1.8, color: "#ae6817" },
+			{ x: 0.42, y: 0.7, r: 1.8, color: "#fbe08c" },
 			{ x: 0.58, y: 0.35, r: 1.8, color: "#f9cc4f" },
 			{ x: 0.32, y: 0.34, r: 1.8, color: "#fdf0c8" },
 			{ x: 0.68, y: 0.34, r: 1.8, color: "#d18a1a" },
 		];
 
 		const edges: [number, number][] = [
-			[0, 1], [0, 2], [0, 3], [0, 4],
-			[1, 5], [1, 7], [1, 13],
-			[2, 6], [2, 12], [2, 14],
-			[3, 5], [3, 8], [3, 9],
-			[4, 6], [4, 10], [4, 14],
-			[5, 9], [5, 13],
-			[6, 10], [6, 14],
-			[7, 12], [7, 13],
-			[8, 9], [8, 11],
-			[10, 14], [11, 9],
+			[0, 1],
+			[0, 2],
+			[0, 3],
+			[0, 4],
+			[1, 5],
+			[1, 7],
+			[1, 13],
+			[2, 6],
+			[2, 12],
+			[2, 14],
+			[3, 5],
+			[3, 8],
+			[3, 9],
+			[4, 6],
+			[4, 10],
+			[4, 14],
+			[5, 9],
+			[5, 13],
+			[6, 10],
+			[6, 14],
+			[7, 12],
+			[7, 13],
+			[8, 9],
+			[8, 11],
+			[10, 14],
+			[11, 9],
 		];
 
 		// Stars
@@ -164,14 +180,8 @@
 	});
 </script>
 
-<div
-	class="relative h-full w-full overflow-hidden"
-	style="background: #06060f;"
->
-	<canvas
-		bind:this={canvas}
-		style="width: {width}px; height: {height}px;"
-	></canvas>
+<div class="relative h-full w-full overflow-hidden" style="background: #06060f;">
+	<canvas bind:this={canvas} style="width: {width}px; height: {height}px;"></canvas>
 	<!-- Overlay text -->
 	<div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
 		<h2

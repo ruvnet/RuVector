@@ -40,7 +40,14 @@ export type AutopilotWorkerOutgoing =
 export type AutopilotUIUpdate =
 	| { type: "start"; maxSteps: number }
 	| { type: "group_start"; group: GroupState }
-	| { type: "task_update"; taskId: string; status: string; summary?: string; duration?: number; detailToken?: string }
+	| {
+			type: "task_update";
+			taskId: string;
+			status: string;
+			summary?: string;
+			duration?: number;
+			detailToken?: string;
+	  }
 	| { type: "group_end"; groupId: string; duration: number }
 	| { type: "text"; content: string }
 	| { type: "end"; totalSteps: number; totalTasks: number; duration: number }

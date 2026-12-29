@@ -217,7 +217,9 @@
 			const streamingMode = resolveStreamingMode($settings);
 
 			// DEBUG: Log enabled servers and WASM tools
-			const wasmServersWithTools = $enabledServers.filter((s) => s.type === "wasm" && s.tools?.length);
+			const wasmServersWithTools = $enabledServers.filter(
+				(s) => s.type === "wasm" && s.tools?.length
+			);
 			const wasmToolsList = wasmServersWithTools.flatMap((s) =>
 				(s.tools ?? []).map((t) => ({
 					name: t.name,
@@ -227,7 +229,10 @@
 				}))
 			);
 			console.log("[DEBUG] enabledServers:", $enabledServers);
-			console.log("[DEBUG] WASM servers:", $enabledServers.filter((s) => s.type === "wasm"));
+			console.log(
+				"[DEBUG] WASM servers:",
+				$enabledServers.filter((s) => s.type === "wasm")
+			);
 			console.log("[DEBUG] WASM servers with tools:", wasmServersWithTools);
 			console.log("[DEBUG] WASM tools to send:", wasmToolsList);
 

@@ -81,11 +81,7 @@ describe("RvfCollection CRUD", () => {
 
 	it("updateOne with upsert", async () => {
 		const coll = new RvfCollection<TestDoc>("test_upsert");
-		const result = await coll.updateOne(
-			{ name: "Frank" },
-			{ $set: { age: 40 } },
-			{ upsert: true }
-		);
+		const result = await coll.updateOne({ name: "Frank" }, { $set: { age: 40 } }, { upsert: true });
 		expect(result.upsertedCount).toBe(1);
 
 		const found = await coll.findOne({ name: "Frank" });
@@ -248,10 +244,7 @@ describe("Query operators", () => {
 
 	it("$exists", async () => {
 		const coll = new RvfCollection<TestDoc>("test_exists");
-		await coll.insertMany([
-			{ name: "A", tags: ["x"] },
-			{ name: "B" },
-		]);
+		await coll.insertMany([{ name: "A", tags: ["x"] }, { name: "B" }]);
 
 		expect(await coll.countDocuments({ tags: { $exists: true } })).toBe(1);
 		expect(await coll.countDocuments({ tags: { $exists: false } })).toBe(1);
@@ -273,11 +266,7 @@ describe("Query operators", () => {
 
 	it("$regex", async () => {
 		const coll = new RvfCollection<TestDoc>("test_regex");
-		await coll.insertMany([
-			{ name: "Alice" },
-			{ name: "Bob" },
-			{ name: "alicia" },
-		]);
+		await coll.insertMany([{ name: "Alice" }, { name: "Bob" }, { name: "alicia" }]);
 
 		expect(await coll.countDocuments({ name: { $regex: "ali", $options: "i" } })).toBe(2);
 	});
@@ -394,9 +383,15 @@ describe("Cursor", () => {
 
 	it("map transforms results", async () => {
 		const coll = new RvfCollection<TestDoc>("test_map");
-		await coll.insertMany([{ name: "A", age: 10 }, { name: "B", age: 20 }]);
+		await coll.insertMany([
+			{ name: "A", age: 10 },
+			{ name: "B", age: 20 },
+		]);
 
-		const names = await coll.find({}).map((doc) => doc.name).toArray();
+		const names = await coll
+			.find({})
+			.map((doc) => doc.name)
+			.toArray();
 		expect(names).toEqual(expect.arrayContaining(["A", "B"]));
 	});
 });
@@ -423,7 +418,10 @@ describe("Aggregation", () => {
 
 	it("aggregate().next()", async () => {
 		const coll = new RvfCollection<TestDoc>("test_agg_next");
-		await coll.insertMany([{ name: "A", age: 10 }, { name: "B", age: 20 }]);
+		await coll.insertMany([
+			{ name: "A", age: 10 },
+			{ name: "B", age: 20 },
+		]);
 
 		const first = await coll.aggregate([{ $sort: { age: 1 } }]).next();
 		expect(first).not.toBeNull();
@@ -439,9 +437,7 @@ describe("Aggregation", () => {
 		]);
 
 		const result = await coll
-			.aggregate([
-				{ $group: { _id: null, totalAge: { $sum: "$age" }, count: { $sum: 1 } } },
-			])
+			.aggregate([{ $group: { _id: null, totalAge: { $sum: "$age" }, count: { $sum: 1 } } }])
 			.toArray();
 
 		expect(result).toHaveLength(1);
@@ -606,7 +602,9 @@ describe("Performance benchmark", () => {
 		const results = await coll.find({ age: { $gte: 50, $lt: 60 } }).toArray();
 		const elapsed = performance.now() - start;
 
-		console.log(`  Find with range filter (10k): ${elapsed.toFixed(1)}ms (${results.length} results)`);
+		console.log(
+			`  Find with range filter (10k): ${elapsed.toFixed(1)}ms (${results.length} results)`
+		);
 		expect(elapsed).toBeLessThan(1000);
 		expect(results.length).toBe(1000); // 10% of 10k
 	});
@@ -621,10 +619,7 @@ describe("Performance benchmark", () => {
 		);
 
 		const start = performance.now();
-		const result = await coll.updateMany(
-			{ age: { $lt: 50 } },
-			{ $inc: { age: 100 } }
-		);
+		const result = await coll.updateMany({ age: { $lt: 50 } }, { $inc: { age: 100 } });
 		const elapsed = performance.now() - start;
 
 		console.log(`  UpdateMany (5k matched): ${elapsed.toFixed(1)}ms`);
@@ -644,11 +639,7 @@ describe("Performance benchmark", () => {
 
 		const start = performance.now();
 		const result = await coll
-			.aggregate([
-				{ $match: { age: { $gte: 25 } } },
-				{ $sort: { age: -1 } },
-				{ $limit: 100 },
-			])
+			.aggregate([{ $match: { age: { $gte: 25 } } }, { $sort: { age: -1 } }, { $limit: 100 }])
 			.toArray();
 		const elapsed = performance.now() - start;
 
@@ -659,9 +650,7 @@ describe("Performance benchmark", () => {
 
 	it("concurrent read/write operations", async () => {
 		const coll = new RvfCollection<TestDoc>("bench_concurrent");
-		await coll.insertMany(
-			Array.from({ length: 1000 }, (_, i) => ({ name: `user-${i}`, age: i }))
-		);
+		await coll.insertMany(Array.from({ length: 1000 }, (_, i) => ({ name: `user-${i}`, age: i })));
 
 		const start = performance.now();
 
@@ -701,7 +690,9 @@ describe("Performance benchmark", () => {
 			.find({ age: { $gt: 500 } })
 			.toArray();
 		const queryElapsed = performance.now() - queryStart;
-		console.log(`  Single tenant query (1k docs): ${queryElapsed.toFixed(1)}ms (${tenantResults.length} results)`);
+		console.log(
+			`  Single tenant query (1k docs): ${queryElapsed.toFixed(1)}ms (${tenantResults.length} results)`
+		);
 
 		expect(tenantResults.length).toBe(499);
 		expect(queryElapsed).toBeLessThan(500);

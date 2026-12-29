@@ -40,11 +40,11 @@ export function buildToolPreprompt(tools: OpenAiTool[], autopilot?: boolean): st
 			`## COMPLETION`,
 			`10. WORK UNTIL DONE: Keep calling tools until you have a complete answer or have exhausted options.`,
 			`11. FINAL SUMMARY: Only after ALL actions are complete, provide a brief summary of results.`,
-			`12. NO PREMATURE STOPS: If you have more tools to call, call them. Don't stop to ask if you should continue.`,
+			`12. NO PREMATURE STOPS: If you have more tools to call, call them. Don't stop to ask if you should continue.`
 		);
 	} else {
 		lines.push(
-			`IMPORTANT: Do NOT call a tool unless the user's request requires capabilities you lack (e.g., real-time data, image generation, code execution) or external information you do not have. For tasks like writing code, creative writing, math, or building apps, respond directly without tools. When in doubt, do not use a tool.`,
+			`IMPORTANT: Do NOT call a tool unless the user's request requires capabilities you lack (e.g., real-time data, image generation, code execution) or external information you do not have. For tasks like writing code, creative writing, math, or building apps, respond directly without tools. When in doubt, do not use a tool.`
 		);
 	}
 
@@ -77,7 +77,7 @@ export function buildToolPreprompt(tools: OpenAiTool[], autopilot?: boolean): st
 			`❌ Calling brain_search then repeating results in explanation`,
 			`❌ Saying "I can do X, Y, Z" then saying "My capabilities are X, Y, Z"`,
 			`❌ Loading gallery template when not needed for simple tasks`,
-			``,
+			``
 		);
 	}
 
@@ -95,7 +95,7 @@ export function buildToolPreprompt(tools: OpenAiTool[], autopilot?: boolean): st
 		`INTERACTIVE APPS: When asked to build an interactive application, game, or visualization without a specific language/framework preference, create a single self-contained HTML file with embedded CSS and JavaScript.`,
 		`If a tool generates an image, you can inline it directly: ![alt text](image_url).`,
 		`If a tool needs an image, set its image field ("input_image", "image", or "image_url") to a reference like "image_1", "image_2", etc. (ordered by when the user uploaded them).`,
-		`Default to image references; only use a full http(s) URL when the tool description explicitly asks for one, or reuse a URL a previous tool returned.`,
+		`Default to image references; only use a full http(s) URL when the tool description explicitly asks for one, or reuse a URL a previous tool returned.`
 	);
 	return lines.join(" ");
 }

@@ -84,12 +84,14 @@
 		),
 		week: sortByNewest(
 			conversations.filter(
-				({ updatedAt }) => updatedAt.getTime() > dateRanges[1] && updatedAt.getTime() < dateRanges[0]
+				({ updatedAt }) =>
+					updatedAt.getTime() > dateRanges[1] && updatedAt.getTime() < dateRanges[0]
 			)
 		),
 		month: sortByNewest(
 			conversations.filter(
-				({ updatedAt }) => updatedAt.getTime() > dateRanges[2] && updatedAt.getTime() < dateRanges[1]
+				({ updatedAt }) =>
+					updatedAt.getTime() > dateRanges[2] && updatedAt.getTime() < dateRanges[1]
 			)
 		),
 		older: sortByNewest(
@@ -302,7 +304,14 @@
 		animation: qdot 2.2s ease-in-out infinite 0.7s;
 	}
 	@keyframes qdot {
-		0%, 100% { transform: translateY(0); opacity: 0.4; }
-		50% { transform: translateY(-3px); opacity: 1; }
+		0%,
+		100% {
+			transform: translateY(0);
+			opacity: 0.4;
+		}
+		50% {
+			transform: translateY(-3px);
+			opacity: 1;
+		}
 	}
 </style>

@@ -1,18 +1,20 @@
 # ADR-029: HuggingFace Chat UI on Cloud Run — chat.conveyorclaims.ai
 
 ## Status
+
 Implemented (2026-02-26), Updated (2026-03-04)
 
 ## Date
+
 2026-02-26
 
 ## Deployed Services
 
-| Service | URL | Status |
-|---------|-----|--------|
-| **HF Chat UI** | https://hf-chat-ui-245235083640.us-central1.run.app | Live |
-| **Custom Domain** | https://chat.conveyorclaims.ai | Live (SSL: Google Trust Services) |
-| **MCP Bridge** | https://mcp-bridge-hwqrrwrlna-uc.a.run.app | Live (5 tools) |
+| Service           | URL                                                 | Status                            |
+| ----------------- | --------------------------------------------------- | --------------------------------- |
+| **HF Chat UI**    | https://hf-chat-ui-245235083640.us-central1.run.app | Live                              |
+| **Custom Domain** | https://chat.conveyorclaims.ai                      | Live (SSL: Google Trust Services) |
+| **MCP Bridge**    | https://mcp-bridge-hwqrrwrlna-uc.a.run.app          | Live (5 tools)                    |
 
 ## Context
 
@@ -28,11 +30,11 @@ The current chat system (`extensions-cloudrun/apps/chat-system`) is a custom Rea
 
 HuggingFace Chat UI **requires MongoDB** for its internal persistence layer (conversations, users, sessions, assistants). This cannot be swapped for PostgreSQL without forking the project. However, **all business data and tool operations** route through ruvector-postgres via the MCP Bridge:
 
-| Layer | Database | Purpose |
-|-------|----------|---------|
-| **Chat UI internals** | MongoDB (lightweight sidecar or Atlas free tier) | Conversations, user sessions, assistant configs |
-| **Business data & tools** | ruvector-postgres (10.128.0.2) | Workflow search, case data, analytics, embeddings |
-| **AI provider keys** | Google Secret Manager | `openai-api-key`, `anthropic-api-key`, `google-api-key` |
+| Layer                     | Database                                         | Purpose                                                 |
+| ------------------------- | ------------------------------------------------ | ------------------------------------------------------- |
+| **Chat UI internals**     | MongoDB (lightweight sidecar or Atlas free tier) | Conversations, user sessions, assistant configs         |
+| **Business data & tools** | ruvector-postgres (10.128.0.2)                   | Workflow search, case data, analytics, embeddings       |
+| **AI provider keys**      | Google Secret Manager                            | `openai-api-key`, `anthropic-api-key`, `google-api-key` |
 
 MongoDB handles only what Chat UI needs internally. All the **real work** — workflow search, case management, analytics, simulations — flows through the existing ruvector-postgres via MCP tools. The MongoDB instance can run as a sidecar container on the same Cloud Run service using the bundled `chat-ui-db` image, requiring **zero additional infrastructure**.
 
@@ -40,11 +42,11 @@ MongoDB handles only what Chat UI needs internally. All the **real work** — wo
 
 All AI provider API keys already exist in Google Secret Manager (ADR-004). Chat UI will pull these at runtime:
 
-| Secret ID | Provider | Models |
-|-----------|----------|--------|
-| `openai-api-key` | OpenAI | GPT-5.2, GPT-5, GPT-5-mini, GPT-5-nano, GPT-4o, o3 |
-| `anthropic-api-key` | Anthropic | Claude (when credits refilled) |
-| `google-api-key` | Google | Gemini 2.5 Pro/Flash (when key renewed) |
+| Secret ID           | Provider  | Models                                             |
+| ------------------- | --------- | -------------------------------------------------- |
+| `openai-api-key`    | OpenAI    | GPT-5.2, GPT-5, GPT-5-mini, GPT-5-nano, GPT-4o, o3 |
+| `anthropic-api-key` | Anthropic | Claude (when credits refilled)                     |
+| `google-api-key`    | Google    | Gemini 2.5 Pro/Flash (when key renewed)            |
 
 ### Why HuggingFace Chat UI
 
@@ -65,22 +67,23 @@ This eliminates months of custom UI development while providing a superior chat 
 
 ### Why NOT Modify the Existing Chat System
 
-| Factor | Existing Chat System | HuggingFace Chat UI |
-|--------|---------------------|-------------------|
-| AI Provider | Gemini-only (tightly coupled) | Any OpenAI-compatible API |
-| Model switching | None (ADR-028 proposes abstraction) | Built-in multi-model selector |
-| Conversation persistence | LocalStorage only | MongoDB sidecar + ruvector-postgres for tools |
-| Tool calling | Custom FunctionExecutor | MCP standard protocol |
-| Authentication | Custom Google OAuth | OpenID Connect (standard) |
-| Voice input | None | Whisper transcription |
-| Web search | None | Built-in RAG |
-| Maintenance burden | Custom React/Vite SPA | Community-maintained OSS |
+| Factor                   | Existing Chat System                | HuggingFace Chat UI                           |
+| ------------------------ | ----------------------------------- | --------------------------------------------- |
+| AI Provider              | Gemini-only (tightly coupled)       | Any OpenAI-compatible API                     |
+| Model switching          | None (ADR-028 proposes abstraction) | Built-in multi-model selector                 |
+| Conversation persistence | LocalStorage only                   | MongoDB sidecar + ruvector-postgres for tools |
+| Tool calling             | Custom FunctionExecutor             | MCP standard protocol                         |
+| Authentication           | Custom Google OAuth                 | OpenID Connect (standard)                     |
+| Voice input              | None                                | Whisper transcription                         |
+| Web search               | None                                | Built-in RAG                                  |
+| Maintenance burden       | Custom React/Vite SPA               | Community-maintained OSS                      |
 
 The existing chat system continues serving its current role. This ADR creates a **parallel, GPT-5-powered interface** at a separate domain.
 
 ## Decision
 
 Deploy HuggingFace Chat UI as a new Cloud Run service (`hf-chat-ui`) with:
+
 - GPT-5 model family via OpenAI API
 - Custom MCP server bridging to existing Cloud Functions
 - MongoDB Atlas for conversation persistence
@@ -159,6 +162,7 @@ Deploy HuggingFace Chat UI as a new Cloud Run service (`hf-chat-ui`) with:
 HuggingFace Chat UI requires MongoDB for internal persistence (conversations, users, sessions). Rather than adding an external MongoDB dependency, we use the **bundled `chat-ui-db` image** which includes MongoDB as a sidecar process. Data is persisted via a Cloud Run volume mount.
 
 **Why sidecar, not Atlas:**
+
 - Zero additional infrastructure or accounts
 - No network latency (localhost connection)
 - All business data still lives in ruvector-postgres via MCP tools
@@ -166,6 +170,7 @@ HuggingFace Chat UI requires MongoDB for internal persistence (conversations, us
 - If we outgrow this, upgrade to Atlas later (just change `MONGODB_URL`)
 
 **Configuration:**
+
 ```ini
 # Bundled MongoDB uses local storage — no connection string needed
 # The chat-ui-db image starts MongoDB internally on localhost:27017
@@ -174,6 +179,7 @@ MONGODB_DB_NAME=conveyor-chat
 ```
 
 **Volume mount for persistence** (Cloud Run 2nd gen):
+
 ```bash
 # Data persists across container restarts via /data volume
 # The chat-ui-db image stores MongoDB data at /data/db
@@ -208,125 +214,128 @@ import express from "express";
 import { z } from "zod";
 
 const CLOUD_FUNCTIONS = {
-  airtable: "https://airtable-agent-hwqrrwrlna-uc.a.run.app",
-  dbQuery:  "https://db-query-agent-hwqrrwrlna-uc.a.run.app",
-  caseManager: "https://case-manager-hwqrrwrlna-uc.a.run.app",
-  simulation: "https://simulation-agent-hwqrrwrlna-uc.a.run.app",
-  workflowSearch: "https://us-central1-new-project-473022.cloudfunctions.net/workflow-search",
+	airtable: "https://airtable-agent-hwqrrwrlna-uc.a.run.app",
+	dbQuery: "https://db-query-agent-hwqrrwrlna-uc.a.run.app",
+	caseManager: "https://case-manager-hwqrrwrlna-uc.a.run.app",
+	simulation: "https://simulation-agent-hwqrrwrlna-uc.a.run.app",
+	workflowSearch: "https://us-central1-new-project-473022.cloudfunctions.net/workflow-search",
 };
 
 const server = new McpServer({
-  name: "conveyor-tools",
-  version: "1.0.0",
+	name: "conveyor-tools",
+	version: "1.0.0",
 });
 
 // Tool: Search workflow documents (vector search via ruvector-postgres)
 server.tool(
-  "search_workflows",
-  "Search CLG workflow procedures, FAQs, and case management steps using semantic search. Returns relevant workflow steps for a given query.",
-  {
-    query: z.string().describe("Natural language query about workflow procedures"),
-    limit: z.number().optional().default(5).describe("Max results to return"),
-  },
-  async ({ query, limit }) => {
-    const resp = await fetch(CLOUD_FUNCTIONS.workflowSearch, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "search", query, limit }),
-    });
-    const data = await resp.json();
-    return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
-  }
+	"search_workflows",
+	"Search CLG workflow procedures, FAQs, and case management steps using semantic search. Returns relevant workflow steps for a given query.",
+	{
+		query: z.string().describe("Natural language query about workflow procedures"),
+		limit: z.number().optional().default(5).describe("Max results to return"),
+	},
+	async ({ query, limit }) => {
+		const resp = await fetch(CLOUD_FUNCTIONS.workflowSearch, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ action: "search", query, limit }),
+		});
+		const data = await resp.json();
+		return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+	}
 );
 
 // Tool: Query database analytics
 server.tool(
-  "query_database",
-  "Run analytics queries against the PostgreSQL database. Supports case metrics, revenue forecasts, and trend analysis.",
-  {
-    query: z.string().describe("Natural language analytics query"),
-    type: z.enum(["metrics", "forecast", "trend", "custom"]).optional().default("metrics"),
-  },
-  async ({ query, type }) => {
-    const resp = await fetch(CLOUD_FUNCTIONS.dbQuery, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query, type }),
-    });
-    const data = await resp.json();
-    return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
-  }
+	"query_database",
+	"Run analytics queries against the PostgreSQL database. Supports case metrics, revenue forecasts, and trend analysis.",
+	{
+		query: z.string().describe("Natural language analytics query"),
+		type: z.enum(["metrics", "forecast", "trend", "custom"]).optional().default("metrics"),
+	},
+	async ({ query, type }) => {
+		const resp = await fetch(CLOUD_FUNCTIONS.dbQuery, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ query, type }),
+		});
+		const data = await resp.json();
+		return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+	}
 );
 
 // Tool: Case management operations
 server.tool(
-  "manage_case",
-  "Look up case status, get next steps, list cases, or perform case management operations via Airtable.",
-  {
-    action: z.enum(["status", "list", "next_steps", "update"]).describe("Case action"),
-    caseId: z.string().optional().describe("Case ID (e.g., C-02420)"),
-    filters: z.record(z.string()).optional().describe("Filter criteria for list action"),
-  },
-  async ({ action, caseId, filters }) => {
-    const resp = await fetch(CLOUD_FUNCTIONS.caseManager, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, caseId, filters }),
-    });
-    const data = await resp.json();
-    return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
-  }
+	"manage_case",
+	"Look up case status, get next steps, list cases, or perform case management operations via Airtable.",
+	{
+		action: z.enum(["status", "list", "next_steps", "update"]).describe("Case action"),
+		caseId: z.string().optional().describe("Case ID (e.g., C-02420)"),
+		filters: z.record(z.string()).optional().describe("Filter criteria for list action"),
+	},
+	async ({ action, caseId, filters }) => {
+		const resp = await fetch(CLOUD_FUNCTIONS.caseManager, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ action, caseId, filters }),
+		});
+		const data = await resp.json();
+		return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+	}
 );
 
 // Tool: Run RL simulations
 server.tool(
-  "run_simulation",
-  "Run reinforcement learning strategy simulations for case settlement optimization. Uses Q-learning and Monte Carlo methods.",
-  {
-    scenario: z.string().describe("Simulation scenario description"),
-    episodes: z.number().optional().default(1000).describe("Number of simulation episodes"),
-    strategy: z.enum(["q_learning", "monte_carlo", "policy_gradient"]).optional().default("q_learning"),
-  },
-  async ({ scenario, episodes, strategy }) => {
-    const resp = await fetch(CLOUD_FUNCTIONS.simulation, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scenario, episodes, strategy }),
-    });
-    const data = await resp.json();
-    return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
-  }
+	"run_simulation",
+	"Run reinforcement learning strategy simulations for case settlement optimization. Uses Q-learning and Monte Carlo methods.",
+	{
+		scenario: z.string().describe("Simulation scenario description"),
+		episodes: z.number().optional().default(1000).describe("Number of simulation episodes"),
+		strategy: z
+			.enum(["q_learning", "monte_carlo", "policy_gradient"])
+			.optional()
+			.default("q_learning"),
+	},
+	async ({ scenario, episodes, strategy }) => {
+		const resp = await fetch(CLOUD_FUNCTIONS.simulation, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ scenario, episodes, strategy }),
+		});
+		const data = await resp.json();
+		return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+	}
 );
 
 // Tool: Airtable CRUD
 server.tool(
-  "airtable_query",
-  "Query or update Airtable records. Supports listing cases, clients, carriers, and performing CRUD operations.",
-  {
-    action: z.enum(["list", "get", "create", "update"]).describe("CRUD action"),
-    table: z.string().describe("Airtable table name (e.g., Cases, Clients, Carriers)"),
-    recordId: z.string().optional().describe("Record ID for get/update"),
-    filters: z.record(z.string()).optional().describe("Filter criteria"),
-    fields: z.record(z.unknown()).optional().describe("Fields for create/update"),
-  },
-  async ({ action, table, recordId, filters, fields }) => {
-    const resp = await fetch(CLOUD_FUNCTIONS.airtable, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, table, recordId, filters, fields }),
-    });
-    const data = await resp.json();
-    return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
-  }
+	"airtable_query",
+	"Query or update Airtable records. Supports listing cases, clients, carriers, and performing CRUD operations.",
+	{
+		action: z.enum(["list", "get", "create", "update"]).describe("CRUD action"),
+		table: z.string().describe("Airtable table name (e.g., Cases, Clients, Carriers)"),
+		recordId: z.string().optional().describe("Record ID for get/update"),
+		filters: z.record(z.string()).optional().describe("Filter criteria"),
+		fields: z.record(z.unknown()).optional().describe("Fields for create/update"),
+	},
+	async ({ action, table, recordId, filters, fields }) => {
+		const resp = await fetch(CLOUD_FUNCTIONS.airtable, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ action, table, recordId, filters, fields }),
+		});
+		const data = await resp.json();
+		return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+	}
 );
 
 // Express HTTP transport
 const app = express();
 
 app.post("/mcp", async (req, res) => {
-  const transport = new StreamableHTTPServerTransport("/mcp");
-  await server.connect(transport);
-  await transport.handleRequest(req, res);
+	const transport = new StreamableHTTPServerTransport("/mcp");
+	await server.connect(transport);
+	await transport.handleRequest(req, res);
 });
 
 app.get("/health", (_, res) => res.json({ status: "ok" }));
@@ -335,6 +344,7 @@ app.listen(3001, () => console.log("MCP Bridge running on :3001"));
 ```
 
 **Deploy:**
+
 ```bash
 gcloud run deploy mcp-bridge \
   --source=infrastructure/gcp/mcp-bridge \
@@ -359,19 +369,20 @@ Chat UI supports multiple MCP servers simultaneously. We configure **three** to 
 
 The custom MCP Bridge from Phase 2. Provides 5 tools:
 
-| Tool | Backend | Purpose |
-|------|---------|---------|
+| Tool               | Backend                             | Purpose                                                        |
+| ------------------ | ----------------------------------- | -------------------------------------------------------------- |
 | `search_workflows` | workflow-search → ruvector-postgres | Semantic search over CLG workflow docs (311 chunks, 384d HNSW) |
-| `query_database` | db-query-agent → ruvector-postgres | SQL analytics, revenue forecasts, trend analysis |
-| `manage_case` | case-manager → Airtable | Case status lookup, next steps, updates |
-| `run_simulation` | simulation-agent | RL strategy simulations (Q-learning, Monte Carlo) |
-| `airtable_query` | airtable-agent → Airtable | Generic Airtable CRUD across all tables |
+| `query_database`   | db-query-agent → ruvector-postgres  | SQL analytics, revenue forecasts, trend analysis               |
+| `manage_case`      | case-manager → Airtable             | Case status lookup, next steps, updates                        |
+| `run_simulation`   | simulation-agent                    | RL strategy simulations (Q-learning, Monte Carlo)              |
+| `airtable_query`   | airtable-agent → Airtable           | Generic Airtable CRUD across all tables                        |
 
 #### MCP Server 2: Official Airtable MCP
 
 [Airtable's official MCP server](https://support.airtable.com/docs/using-the-airtable-mcp-server) provides **direct base access** — no custom bridge needed. This gives GPT-5 full schema awareness and natural language querying.
 
 **Capabilities:**
+
 - List all bases, tables, fields, and views
 - Read, create, update, delete records
 - Search records with filters
@@ -392,6 +403,7 @@ Auth: Bearer ${AIRTABLE_API_KEY}
 [Google's official MCP for Drive](https://cloud.google.com/blog/products/ai-machine-learning/announcing-official-mcp-support-for-google-services) provides access to the CLG Workflow shared drive documents.
 
 **Capabilities:**
+
 - Search files across Drive (including shared drives)
 - Read document contents (Docs, Sheets, Slides)
 - List files in folders
@@ -440,11 +452,11 @@ All API keys are pulled from **Google Secret Manager** at runtime via Cloud Run 
 
 #### Secrets Used (all already exist in Secret Manager)
 
-| Secret ID | Env Var | Provider |
-|-----------|---------|----------|
-| `openai-api-key` | `OPENAI_API_KEY` | OpenAI (GPT-5 family) |
-| `anthropic-api-key` | `ANTHROPIC_API_KEY` | Anthropic (Claude) |
-| `google-api-key` | `GOOGLE_API_KEY` | Google (Gemini) |
+| Secret ID           | Env Var             | Provider              |
+| ------------------- | ------------------- | --------------------- |
+| `openai-api-key`    | `OPENAI_API_KEY`    | OpenAI (GPT-5 family) |
+| `anthropic-api-key` | `ANTHROPIC_API_KEY` | Anthropic (Claude)    |
+| `google-api-key`    | `GOOGLE_API_KEY`    | Google (Gemini)       |
 
 #### Model Lineup
 
@@ -651,16 +663,16 @@ done
 
 **Secrets inventory for this deployment:**
 
-| Secret | Purpose | Status |
-|--------|---------|--------|
-| `openai-api-key` | GPT-5 model access | Active ($100 balance) |
-| `anthropic-api-key` | Claude model access | Needs credits |
-| `google-api-key` | Gemini model access | Needs renewal |
-| `airtable-api-key` | Airtable MCP direct access | Active |
-| `airtable-base-id` | Airtable base reference | Active |
-| `google-client-id` | Google OAuth + Drive MCP | Active |
-| `google-client-secret` | Google OAuth + Drive MCP | Active |
-| `gemini-api-key` | Backup Gemini key | Active |
+| Secret                 | Purpose                    | Status                |
+| ---------------------- | -------------------------- | --------------------- |
+| `openai-api-key`       | GPT-5 model access         | Active ($100 balance) |
+| `anthropic-api-key`    | Claude model access        | Needs credits         |
+| `google-api-key`       | Gemini model access        | Needs renewal         |
+| `airtable-api-key`     | Airtable MCP direct access | Active                |
+| `airtable-base-id`     | Airtable base reference    | Active                |
+| `google-client-id`     | Google OAuth + Drive MCP   | Active                |
+| `google-client-secret` | Google OAuth + Drive MCP   | Active                |
+| `gemini-api-key`       | Backup Gemini key          | Active                |
 
 #### 4b. Environment File
 
@@ -747,53 +759,66 @@ TASK_MODEL=gpt-5-mini
 ```yaml
 steps:
   # Step 1: Pull the pre-built HuggingFace Chat UI image
-  - name: 'gcr.io/cloud-builders/docker'
-    args: ['pull', 'ghcr.io/huggingface/chat-ui:latest']
+  - name: "gcr.io/cloud-builders/docker"
+    args: ["pull", "ghcr.io/huggingface/chat-ui:latest"]
 
   # Step 2: Tag for GCR
-  - name: 'gcr.io/cloud-builders/docker'
-    args: [
-      'tag',
-      'ghcr.io/huggingface/chat-ui:latest',
-      'gcr.io/${PROJECT_ID}/hf-chat-ui:${_VERSION}'
-    ]
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      ["tag", "ghcr.io/huggingface/chat-ui:latest", "gcr.io/${PROJECT_ID}/hf-chat-ui:${_VERSION}"]
 
   # Step 3: Push versioned tag
-  - name: 'gcr.io/cloud-builders/docker'
-    args: ['push', 'gcr.io/${PROJECT_ID}/hf-chat-ui:${_VERSION}']
+  - name: "gcr.io/cloud-builders/docker"
+    args: ["push", "gcr.io/${PROJECT_ID}/hf-chat-ui:${_VERSION}"]
 
   # Step 4: Push latest tag
-  - name: 'gcr.io/cloud-builders/docker'
-    args: [
-      'tag',
-      'gcr.io/${PROJECT_ID}/hf-chat-ui:${_VERSION}',
-      'gcr.io/${PROJECT_ID}/hf-chat-ui:latest'
-    ]
-  - name: 'gcr.io/cloud-builders/docker'
-    args: ['push', 'gcr.io/${PROJECT_ID}/hf-chat-ui:latest']
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      [
+        "tag",
+        "gcr.io/${PROJECT_ID}/hf-chat-ui:${_VERSION}",
+        "gcr.io/${PROJECT_ID}/hf-chat-ui:latest",
+      ]
+  - name: "gcr.io/cloud-builders/docker"
+    args: ["push", "gcr.io/${PROJECT_ID}/hf-chat-ui:latest"]
 
   # Step 5: Deploy to Cloud Run
-  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
     entrypoint: gcloud
-    args: [
-      'run', 'deploy', 'hf-chat-ui',
-      '--image', 'gcr.io/${PROJECT_ID}/hf-chat-ui:${_VERSION}',
-      '--platform', 'managed',
-      '--region', 'us-central1',
-      '--port', '3000',
-      '--memory', '2Gi',
-      '--cpu', '2',
-      '--min-instances', '0',
-      '--max-instances', '10',
-      '--timeout', '300',
-      '--vpc-connector', 'conveyor-connector',
-      '--allow-unauthenticated',
-      '--set-env-vars', 'OPENAI_BASE_URL=https://api.openai.com/v1,MONGODB_DB_NAME=conveyor-chat,PUBLIC_APP_NAME=Conveyor AI,PUBLIC_ORIGIN=https://chat.conveyorclaims.ai,LLM_SUMMARIZATION=true,ENABLE_DATA_EXPORT=true',
-      '--set-secrets', 'OPENAI_API_KEY=openai-api-key:latest,ANTHROPIC_API_KEY=anthropic-api-key:latest,GOOGLE_API_KEY=google-api-key:latest,AIRTABLE_API_KEY=airtable-api-key:latest,GOOGLE_CLIENT_ID=google-client-id:latest,GOOGLE_CLIENT_SECRET=google-client-secret:latest',
-    ]
+    args:
+      [
+        "run",
+        "deploy",
+        "hf-chat-ui",
+        "--image",
+        "gcr.io/${PROJECT_ID}/hf-chat-ui:${_VERSION}",
+        "--platform",
+        "managed",
+        "--region",
+        "us-central1",
+        "--port",
+        "3000",
+        "--memory",
+        "2Gi",
+        "--cpu",
+        "2",
+        "--min-instances",
+        "0",
+        "--max-instances",
+        "10",
+        "--timeout",
+        "300",
+        "--vpc-connector",
+        "conveyor-connector",
+        "--allow-unauthenticated",
+        "--set-env-vars",
+        "OPENAI_BASE_URL=https://api.openai.com/v1,MONGODB_DB_NAME=conveyor-chat,PUBLIC_APP_NAME=Conveyor AI,PUBLIC_ORIGIN=https://chat.conveyorclaims.ai,LLM_SUMMARIZATION=true,ENABLE_DATA_EXPORT=true",
+        "--set-secrets",
+        "OPENAI_API_KEY=openai-api-key:latest,ANTHROPIC_API_KEY=anthropic-api-key:latest,GOOGLE_API_KEY=google-api-key:latest,AIRTABLE_API_KEY=airtable-api-key:latest,GOOGLE_CLIENT_ID=google-client-id:latest,GOOGLE_CLIENT_SECRET=google-client-secret:latest",
+      ]
 
 substitutions:
-  _VERSION: 'v1'
+  _VERSION: "v1"
 
 options:
   logging: CLOUD_LOGGING_ONLY
@@ -822,8 +847,8 @@ gcloud run domain-mappings create \
 
 Add these DNS records at your domain registrar for `conveyorclaims.ai`:
 
-| Type | Name | Value |
-|------|------|-------|
+| Type  | Name   | Value                   |
+| ----- | ------ | ----------------------- |
 | CNAME | `chat` | `ghs.googlehosted.com.` |
 
 Google manages the SSL certificate automatically. Provisioning takes 15-30 minutes after DNS propagation.
@@ -846,9 +871,9 @@ Create a custom assistant in the Chat UI that embeds Conveyor's identity and for
 
 ```json
 {
-  "name": "Conveyor AI",
-  "preprompt": "You are Conveyor AI, an Insurance Case Management & Revenue Operations Assistant for CLG (Claims Litigation Group).\n\n## Your Capabilities\n- Case management: Look up case status, next steps, due dates, assigned roles\n- Workflow guidance: Step-by-step procedures from CLG workflow documents\n- Revenue forecasting: Analytics and trend analysis\n- Strategy optimization: RL-based settlement strategy simulations\n- Airtable operations: Query and update case records\n\n## Response Style\n- Start conversationally: 'Great question —', 'Yes —', 'Got it —'\n- Use emoji markers: ✅ ❌ ⚠️ 🔑 💰 📌 for scannability\n- Bold field names: **Next Steps**, **Case Status**, **RS Due Date**\n- End with a key takeaway: 🔑 or 🧠 summary\n- Offer proactive follow-up: 'If you want, I can also...'\n- NEVER expose: similarity scores, chunk IDs, function names, JSON, silo numbers\n- ALWAYS attribute sources by document name: 'Referrals Workflow', 'FAQ's'\n\n## Available Tools\nYou have access to Conveyor Tools via MCP. Use them to:\n- search_workflows: Search CLG workflow procedures and FAQs\n- query_database: Run analytics against PostgreSQL\n- manage_case: Look up or update case status via Airtable\n- run_simulation: Run RL strategy simulations\n- airtable_query: Direct Airtable CRUD operations",
-  "model": "gpt-5.2"
+	"name": "Conveyor AI",
+	"preprompt": "You are Conveyor AI, an Insurance Case Management & Revenue Operations Assistant for CLG (Claims Litigation Group).\n\n## Your Capabilities\n- Case management: Look up case status, next steps, due dates, assigned roles\n- Workflow guidance: Step-by-step procedures from CLG workflow documents\n- Revenue forecasting: Analytics and trend analysis\n- Strategy optimization: RL-based settlement strategy simulations\n- Airtable operations: Query and update case records\n\n## Response Style\n- Start conversationally: 'Great question —', 'Yes —', 'Got it —'\n- Use emoji markers: ✅ ❌ ⚠️ 🔑 💰 📌 for scannability\n- Bold field names: **Next Steps**, **Case Status**, **RS Due Date**\n- End with a key takeaway: 🔑 or 🧠 summary\n- Offer proactive follow-up: 'If you want, I can also...'\n- NEVER expose: similarity scores, chunk IDs, function names, JSON, silo numbers\n- ALWAYS attribute sources by document name: 'Referrals Workflow', 'FAQ's'\n\n## Available Tools\nYou have access to Conveyor Tools via MCP. Use them to:\n- search_workflows: Search CLG workflow procedures and FAQs\n- query_database: Run analytics against PostgreSQL\n- manage_case: Look up or update case status via Airtable\n- run_simulation: Run RL strategy simulations\n- airtable_query: Direct Airtable CRUD operations",
+	"model": "gpt-5.2"
 }
 ```
 
@@ -907,23 +932,24 @@ gcloud run domain-mappings create \
 
 ## Cost Estimate
 
-| Component | Monthly Cost |
-|-----------|-------------|
+| Component                                    | Monthly Cost                                     |
+| -------------------------------------------- | ------------------------------------------------ |
 | **Cloud Run (hf-chat-ui + MongoDB sidecar)** | ~$8-30 (min-instances=1 for MongoDB persistence) |
-| **Cloud Run (mcp-bridge)** | ~$2-10 (lightweight, auto-scales to 0) |
-| **MongoDB** | $0 (bundled sidecar, no external service) |
-| **ruvector-postgres** | $0 (already running for existing services) |
-| **OpenAI API (GPT-5)** | Variable — depends on usage |
-| **Google/Anthropic APIs** | Variable — uses existing Secret Manager keys |
-| **SSL Certificate** | $0 (Google-managed) |
-| **Custom Domain** | $0 (CNAME mapping is free) |
-| **Total Infrastructure** | ~$10-40/month + AI provider usage |
+| **Cloud Run (mcp-bridge)**                   | ~$2-10 (lightweight, auto-scales to 0)           |
+| **MongoDB**                                  | $0 (bundled sidecar, no external service)        |
+| **ruvector-postgres**                        | $0 (already running for existing services)       |
+| **OpenAI API (GPT-5)**                       | Variable — depends on usage                      |
+| **Google/Anthropic APIs**                    | Variable — uses existing Secret Manager keys     |
+| **SSL Certificate**                          | $0 (Google-managed)                              |
+| **Custom Domain**                            | $0 (CNAME mapping is free)                       |
+| **Total Infrastructure**                     | ~$10-40/month + AI provider usage                |
 
 ---
 
 ## Consequences
 
 ### Positive
+
 - **Immediate GPT-5 access** — no custom UI development needed
 - **Multi-model selection** — users choose GPT-5, GPT-5-mini, GPT-4o, o3, etc.
 - **MCP tool integration** — reuses all existing Cloud Functions without modification
@@ -934,20 +960,22 @@ gcloud run domain-mappings create \
 - **Multi-provider resilience** — if one AI provider is down, users switch to another
 
 ### Negative
+
 - **SvelteKit, not React** — different tech stack from existing chat system; team needs familiarity
 - **MongoDB sidecar** — Chat UI requires MongoDB internally; sidecar approach means min-instances=1 for data persistence (Cloud Run stateless otherwise)
 - **Less control** — upstream UI changes may require adaptation; customization is via env vars and assistants, not code
 - **MCP bridge overhead** — extra network hop for tool calls (mitigated by Cloud Run co-location)
 
 ### Risks & Mitigations
-| Risk | Mitigation |
-|------|-----------|
-| MongoDB sidecar data loss on scale-to-zero | Set min-instances=1; conversations are recoverable (AI can regenerate) |
-| OpenAI API costs spike | Set `USAGE_LIMITS` to cap messages per minute; use gpt-5-nano for simple queries |
-| HuggingFace Chat UI breaking changes | Pin to specific image tag, test before upgrading |
-| MCP bridge latency | Co-locate in us-central1, same VPC as Cloud Functions |
-| Custom domain SSL delay | Allow 24h for certificate provisioning |
-| Provider key expiration | All keys in Secret Manager — rotate without redeployment |
+
+| Risk                                       | Mitigation                                                                       |
+| ------------------------------------------ | -------------------------------------------------------------------------------- |
+| MongoDB sidecar data loss on scale-to-zero | Set min-instances=1; conversations are recoverable (AI can regenerate)           |
+| OpenAI API costs spike                     | Set `USAGE_LIMITS` to cap messages per minute; use gpt-5-nano for simple queries |
+| HuggingFace Chat UI breaking changes       | Pin to specific image tag, test before upgrading                                 |
+| MCP bridge latency                         | Co-locate in us-central1, same VPC as Cloud Functions                            |
+| Custom domain SSL delay                    | Allow 24h for certificate provisioning                                           |
+| Provider key expiration                    | All keys in Secret Manager — rotate without redeployment                         |
 
 ---
 
@@ -1011,28 +1039,28 @@ gcloud run domain-mappings create \
 
 ## Service Inventory (Post-Implementation)
 
-| Service | Domain | Purpose | Tools/Models |
-|---------|--------|---------|--------------|
-| **hf-chat-ui** (NEW) | `chat.conveyorclaims.ai` | Multi-provider chat with 3 MCP tool servers | GPT-5.2, GPT-5, GPT-5-mini, GPT-4o, o3, Gemini 2.5, Claude Sonnet 4 |
-| **mcp-bridge** (NEW) | internal | Custom MCP → Cloud Functions + ruvector-postgres | 5 tools (search, query, case, sim, airtable) |
-| **Airtable MCP** (external) | `mcp.airtable.com` | Official Airtable direct access | Schema browse, CRUD, search |
-| **Google Drive MCP** (external) | `mcp.googleapis.com` | Official Google Drive access | File search, doc read, sheets |
-| **chat-system** (existing) | `chat-system-*.run.app` | Gemini-powered workflow chat | gemini-2.5-pro/flash |
-| **mcp-server** (existing) | `mcp-server-*.run.app` | General MCP server | N/A |
+| Service                         | Domain                   | Purpose                                          | Tools/Models                                                        |
+| ------------------------------- | ------------------------ | ------------------------------------------------ | ------------------------------------------------------------------- |
+| **hf-chat-ui** (NEW)            | `chat.conveyorclaims.ai` | Multi-provider chat with 3 MCP tool servers      | GPT-5.2, GPT-5, GPT-5-mini, GPT-4o, o3, Gemini 2.5, Claude Sonnet 4 |
+| **mcp-bridge** (NEW)            | internal                 | Custom MCP → Cloud Functions + ruvector-postgres | 5 tools (search, query, case, sim, airtable)                        |
+| **Airtable MCP** (external)     | `mcp.airtable.com`       | Official Airtable direct access                  | Schema browse, CRUD, search                                         |
+| **Google Drive MCP** (external) | `mcp.googleapis.com`     | Official Google Drive access                     | File search, doc read, sheets                                       |
+| **chat-system** (existing)      | `chat-system-*.run.app`  | Gemini-powered workflow chat                     | gemini-2.5-pro/flash                                                |
+| **mcp-server** (existing)       | `mcp-server-*.run.app`   | General MCP server                               | N/A                                                                 |
 
 ---
 
 ## Timeline
 
-| Phase | Duration | Deliverable |
-|-------|----------|-------------|
-| Phase 1: MongoDB Atlas | 1 hour | Free cluster + secret in Secret Manager |
-| Phase 2: MCP Bridge | 2-3 hours | Cloud Run service with 5 tools |
-| Phase 3: Model Config | 30 min | MODELS env var with 7 GPT-5 variants |
-| Phase 4: Chat UI Deploy | 1-2 hours | Cloud Run service from pre-built image |
+| Phase                   | Duration   | Deliverable                                     |
+| ----------------------- | ---------- | ----------------------------------------------- |
+| Phase 1: MongoDB Atlas  | 1 hour     | Free cluster + secret in Secret Manager         |
+| Phase 2: MCP Bridge     | 2-3 hours  | Cloud Run service with 5 tools                  |
+| Phase 3: Model Config   | 30 min     | MODELS env var with 7 GPT-5 variants            |
+| Phase 4: Chat UI Deploy | 1-2 hours  | Cloud Run service from pre-built image          |
 | Phase 5: Domain Mapping | 1-24 hours | `chat.conveyorclaims.ai` live (DNS propagation) |
-| Phase 6: System Prompt | 30 min | Default Conveyor AI assistant |
-| **Total** | **~1 day** | Full deployment |
+| Phase 6: System Prompt  | 30 min     | Default Conveyor AI assistant                   |
+| **Total**               | **~1 day** | Full deployment                                 |
 
 ---
 
@@ -1063,6 +1091,7 @@ Added Google OAuth login to restrict access to authenticated users only.
 **Redirect URI:** `https://chat.conveyorclaims.ai/login/callback` (added manually in Google Cloud Console → APIs & Services → Credentials)
 
 **OIDC env vars added to DOTENV_LOCAL:**
+
 ```ini
 OPENID_PROVIDER_URL=https://accounts.google.com
 OPENID_CLIENT_ID=245235083640-gkbo4otq57lqeisuigcat0bg037f49oc.apps.googleusercontent.com
@@ -1075,6 +1104,7 @@ COOKIE_SAMESITE=lax
 **Key lesson:** IAP OAuth clients (`*-9lt8...`) cannot be used for custom web OIDC flows — they are locked to IAP-specific redirect patterns. Only standard Web Application OAuth clients work.
 
 **Files modified:**
+
 - `infrastructure/gcp/hf-chat-ui/update-preprompt.js` — added OIDC vars to DOTENV_LOCAL output
 - `infrastructure/gcp/hf-chat-ui/cloudbuild.yaml` — added OIDC env vars + `OPENID_CLIENT_SECRET` secret binding
 - `infrastructure/gcp/hf-chat-ui/deploy.sh` — added OIDC env vars + secret binding
@@ -1084,6 +1114,7 @@ COOKIE_SAMESITE=lax
 Replaced the default HuggingFace `omni-welcome.gif` with a branded "Conveyor AI" animated GIF matching the Three.js `AnimatedBackground.tsx` aesthetic from the existing chat system.
 
 **Design:**
+
 - 480x320px, 90 frames (3s @ 30fps), ~1.75 MB
 - Dark background `#0d0d1a`
 - Rotating wireframe geometric shapes (icosahedron + octahedron) in cyan/blue/indigo
@@ -1091,6 +1122,7 @@ Replaced the default HuggingFace `omni-welcome.gif` with a branded "Conveyor AI"
 - "Conveyor AI" text centered with subtle glow effect
 
 **Implementation:**
+
 - `infrastructure/gcp/hf-chat-ui/generate-welcome.cjs` — Node.js script using `canvas` + `gif-encoder-2` (`.cjs` extension required because root `package.json` has `"type": "module"`)
 - `infrastructure/gcp/hf-chat-ui/Dockerfile` — extends `ghcr.io/huggingface/chat-ui-db:latest`, copies branded GIF to `/app/build/client/chatui/omni-welcome.gif` and `/app/static/chatui/omni-welcome.gif`
 - `infrastructure/gcp/hf-chat-ui/cloudbuild.yaml` — changed from pull+tag to Docker build with custom Dockerfile
@@ -1099,13 +1131,13 @@ Replaced the default HuggingFace `omni-welcome.gif` with a branded "Conveyor AI"
 
 Fixed all 5 tool-to-Cloud-Function mappings in the MCP Bridge. Every tool was sending incorrect or missing parameters to its backend Cloud Function.
 
-| Tool | Issue | Fix |
-|------|-------|-----|
-| `search_workflows` | Was working | No change needed |
-| `query_database` | Missing `action` field entirely | Added `action: "nl_query"` |
-| `manage_case` | Sent `status` as action, backend expects `get` | Map `status` → `get`, `next_steps` → `get` |
-| `run_simulation` | Missing `action` field, wrong field names | Added `action: "run_qlearning"`, mapped `scenario` → `caseType`, `episodes` → `iterations` |
-| `airtable_query` | Wrong field name `table` (backend expects `tableName`), wrong action names | Map `list` → `query`, `get` → `get_case_status`, `create`/`update` → `upsert` |
+| Tool               | Issue                                                                      | Fix                                                                                        |
+| ------------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `search_workflows` | Was working                                                                | No change needed                                                                           |
+| `query_database`   | Missing `action` field entirely                                            | Added `action: "nl_query"`                                                                 |
+| `manage_case`      | Sent `status` as action, backend expects `get`                             | Map `status` → `get`, `next_steps` → `get`                                                 |
+| `run_simulation`   | Missing `action` field, wrong field names                                  | Added `action: "run_qlearning"`, mapped `scenario` → `caseType`, `episodes` → `iterations` |
+| `airtable_query`   | Wrong field name `table` (backend expects `tableName`), wrong action names | Map `list` → `query`, `get` → `get_case_status`, `create`/`update` → `upsert`              |
 
 **File modified:** `infrastructure/gcp/mcp-bridge/index.js`
 
@@ -1120,6 +1152,7 @@ Added `nl_query` action to the db-query-agent Cloud Function. This enables natur
 ### Update 5: Multi-Provider Chat Completions Proxy
 
 Added an OpenAI-compatible `/chat/completions` proxy to the MCP Bridge that routes requests to the correct AI provider based on model name. This enables HF Chat UI to use `OPENAI_BASE_URL` pointing to the MCP Bridge, which then routes:
+
 - `gpt-*`, `o*-*` models → OpenAI API
 - `gemini-*` models → Google Generative Language API
 
@@ -1129,11 +1162,11 @@ Also added `/models` endpoint returning only the curated model list (7 models) i
 
 ### Deployment Status (2026-03-03)
 
-| Component | Deployed? | Notes |
-|-----------|-----------|-------|
-| HF Chat UI (with OIDC + branded GIF) | Yes | Custom Docker image with Dockerfile |
-| MCP Bridge (with tool fixes + proxy) | Yes | All 5 tools validated working |
-| db-query-agent (with nl_query) | Yes | Entry point: `dbQueryAgent` |
+| Component                            | Deployed? | Notes                               |
+| ------------------------------------ | --------- | ----------------------------------- |
+| HF Chat UI (with OIDC + branded GIF) | Yes       | Custom Docker image with Dockerfile |
+| MCP Bridge (with tool fixes + proxy) | Yes       | All 5 tools validated working       |
+| db-query-agent (with nl_query)       | Yes       | Entry point: `dbQueryAgent`         |
 
 ---
 
@@ -1151,16 +1184,16 @@ Fixed 401 errors where the MCP Bridge was forwarding the user's Google OAuth tok
 
 Added `TABLE_MAP` to the MCP Bridge to translate friendly table names to actual Airtable table names. The LLM sends `"table": "Cases"` but Airtable expects `"All Cases (dev)"`.
 
-| Friendly Name | Actual Airtable Name |
-|---------------|---------------------|
-| Cases | All Cases (dev) |
-| Managed Cases | Managed Cases (dev) |
-| Clients / Contacts | Contacts |
+| Friendly Name       | Actual Airtable Name           |
+| ------------------- | ------------------------------ |
+| Cases               | All Cases (dev)                |
+| Managed Cases       | Managed Cases (dev)            |
+| Clients / Contacts  | Contacts                       |
 | Carriers / Partners | Co-Counsel & Referral Partners |
-| Users | Conveyor Users |
-| Invoices | Invoices |
-| Payments | Payments |
-| Emails | Emails |
+| Users               | Conveyor Users                 |
+| Invoices            | Invoices                       |
+| Payments            | Payments                       |
+| Emails              | Emails                         |
 
 ### Update 8: Case Search by Number and Client Name
 
@@ -1177,28 +1210,28 @@ Fixed "Unknown field names" errors when searching non-case tables. The airtable-
 
 **Fix:** Added `TABLE_SEARCH_FIELDS` map in `airtable-agent/index.js`:
 
-| Table | Search Fields |
-|-------|--------------|
-| All Cases (dev) | Case Number |
-| Contacts | Full Name, Email |
-| Co-Counsel & Referral Partners | Partner Name |
-| Invoices | Invoice Number, Reference Number |
-| Conveyor Users | Full Name, Email Address |
+| Table                          | Search Fields                    |
+| ------------------------------ | -------------------------------- |
+| All Cases (dev)                | Case Number                      |
+| Contacts                       | Full Name, Email                 |
+| Co-Counsel & Referral Partners | Partner Name                     |
+| Invoices                       | Invoice Number, Reference Number |
+| Conveyor Users                 | Full Name, Email Address         |
 
 ### Update 10: Multi-Provider Model Catalog (17 Models)
 
 Expanded from 7 models to 17 models across 6 providers. Gemini 2.5 Pro set as default (first position).
 
-| Provider | Route | Models |
-|----------|-------|--------|
-| Google (direct) | Gemini API | Gemini 2.5 Pro (Default), Gemini 2.5 Flash |
+| Provider        | Route      | Models                                          |
+| --------------- | ---------- | ----------------------------------------------- |
+| Google (direct) | Gemini API | Gemini 2.5 Pro (Default), Gemini 2.5 Flash      |
 | OpenAI (direct) | OpenAI API | GPT-5.2 Pro, GPT-5, GPT-5 Mini, GPT-4o, o4-mini |
-| Anthropic | OpenRouter | Claude Sonnet 4.6, Claude Opus 4.6 |
-| Google next-gen | OpenRouter | Gemini 3 Pro Preview, Gemini 3 Flash Preview |
-| DeepSeek | OpenRouter | DeepSeek V3.2 |
-| Mistral | OpenRouter | Mistral Large, Devstral |
-| xAI | OpenRouter | Grok 4.1 Fast |
-| OpenAI latest | OpenRouter | GPT-5.3 Chat, GPT-5.3 Codex |
+| Anthropic       | OpenRouter | Claude Sonnet 4.6, Claude Opus 4.6              |
+| Google next-gen | OpenRouter | Gemini 3 Pro Preview, Gemini 3 Flash Preview    |
+| DeepSeek        | OpenRouter | DeepSeek V3.2                                   |
+| Mistral         | OpenRouter | Mistral Large, Devstral                         |
+| xAI             | OpenRouter | Grok 4.1 Fast                                   |
+| OpenAI latest   | OpenRouter | GPT-5.3 Chat, GPT-5.3 Codex                     |
 
 **MCP Bridge routing logic:** Models with `/` in the name (e.g., `anthropic/claude-sonnet-4.6`) route to OpenRouter. Models starting with `gemini-` route to Google direct. All others route to OpenAI direct.
 
@@ -1215,22 +1248,22 @@ Moved MODELS config from Cloud Run env vars to Docker image `.env.local` file. T
 
 ### Deployment Status (2026-03-04)
 
-| Component | Version | Status |
-|-----------|---------|--------|
-| HF Chat UI | hf-chat-ui-00026 | Live — 17 models, OIDC, branded GIF, PWA icon |
-| MCP Bridge | v2026030419xx | Live — OpenRouter routing, table mapping, search |
-| airtable-agent | Gen2 | Live — table-aware search formula |
-| db-query-agent | Gen2 | Live — nl_query action |
+| Component      | Version          | Status                                           |
+| -------------- | ---------------- | ------------------------------------------------ |
+| HF Chat UI     | hf-chat-ui-00026 | Live — 17 models, OIDC, branded GIF, PWA icon    |
+| MCP Bridge     | v2026030419xx    | Live — OpenRouter routing, table mapping, search |
+| airtable-agent | Gen2             | Live — table-aware search formula                |
+| db-query-agent | Gen2             | Live — nl_query action                           |
 
 ---
 
 ## Related ADRs
 
-| ADR | Relationship |
-|-----|-------------|
-| ADR-014 | Existing chat system architecture (continues independently) |
-| ADR-015 | Cloud Functions reused via MCP Bridge |
-| ADR-022 | Workflow documents in ruvector-postgres searched via tools |
-| ADR-024 | Workflow context injection pattern adapted for MCP tools |
-| ADR-027 | Response formatting rules carried into system prompt |
+| ADR     | Relationship                                                     |
+| ------- | ---------------------------------------------------------------- |
+| ADR-014 | Existing chat system architecture (continues independently)      |
+| ADR-015 | Cloud Functions reused via MCP Bridge                            |
+| ADR-022 | Workflow documents in ruvector-postgres searched via tools       |
+| ADR-024 | Workflow context injection pattern adapted for MCP tools         |
+| ADR-027 | Response formatting rules carried into system prompt             |
 | ADR-028 | OpenAI GPT-5 integration in existing chat system (complementary) |

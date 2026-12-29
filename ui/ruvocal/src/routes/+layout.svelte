@@ -201,25 +201,35 @@
 
 <svelte:head>
 	<title>{publicConfig.PUBLIC_APP_NAME} — AI-Powered Intelligent Assistant</title>
-	<meta name="description" content={publicConfig.PUBLIC_APP_DESCRIPTION || "AI-powered intelligent assistant with MCP tools, voice, multi-model support, and workflow automation. Connect to collective intelligence via RuVector."} />
+	<meta
+		name="description"
+		content={publicConfig.PUBLIC_APP_DESCRIPTION ||
+			"AI-powered intelligent assistant with MCP tools, voice, multi-model support, and workflow automation. Connect to collective intelligence via RuVector."}
+	/>
 	<meta name="twitter:site" content="@raboruv" />
 	<meta name="author" content="ruvnet" />
-	<meta name="keywords" content="AI assistant, MCP tools, voice AI, multi-model, workflow automation, RuVector, collective intelligence" />
+	<meta
+		name="keywords"
+		content="AI assistant, MCP tools, voice AI, multi-model, workflow automation, RuVector, collective intelligence"
+	/>
 
 	<!-- use those meta tags everywhere except on special listing pages -->
 	<!-- feel free to refacto if there's a better way -->
 	{#if !page.url.pathname.includes("/models/")}
 		<meta name="twitter:card" content="summary_large_image" />
-		<meta name="twitter:title" content="{publicConfig.PUBLIC_APP_NAME} — AI-Powered Intelligent Assistant" />
-		<meta name="twitter:description" content={publicConfig.PUBLIC_APP_DESCRIPTION} />
 		<meta
-			name="twitter:image"
-			content="{publicConfig.assetPath}/thumbnail.png"
+			name="twitter:title"
+			content="{publicConfig.PUBLIC_APP_NAME} — AI-Powered Intelligent Assistant"
 		/>
+		<meta name="twitter:description" content={publicConfig.PUBLIC_APP_DESCRIPTION} />
+		<meta name="twitter:image" content="{publicConfig.assetPath}/thumbnail.png" />
 		<meta name="twitter:image:alt" content="{publicConfig.PUBLIC_APP_NAME} preview" />
-		<meta property="og:title" content="{publicConfig.PUBLIC_APP_NAME} — AI-Powered Intelligent Assistant" />
+		<meta
+			property="og:title"
+			content="{publicConfig.PUBLIC_APP_NAME} — AI-Powered Intelligent Assistant"
+		/>
 		<meta property="og:type" content="website" />
-		<meta property="og:url" content="{base || '/'}" />
+		<meta property="og:url" content={base || "/"} />
 		<meta property="og:image" content="{publicConfig.assetPath}/thumbnail.png" />
 		<meta property="og:description" content={publicConfig.PUBLIC_APP_DESCRIPTION} />
 		<meta property="og:site_name" content={publicConfig.PUBLIC_APP_NAME} />
@@ -261,7 +271,7 @@
 <BackgroundGenerationPoller />
 
 <!-- Foundation-inspired animated background (dark mode) -->
-<div class="dark:block hidden">
+<div class="hidden dark:block">
 	<FoundationBackground opacity={0.5} />
 </div>
 
@@ -316,7 +326,7 @@
 
 	{#if publicConfig.PUBLIC_PLAUSIBLE_SCRIPT_URL}
 		<script>
-			(window.plausible =
+			((window.plausible =
 				window.plausible ||
 				function () {
 					(plausible.q = plausible.q || []).push(arguments);
@@ -325,7 +335,7 @@
 					plausible.init ||
 					function (i) {
 						plausible.o = i || {};
-					});
+					}));
 			plausible.init();
 		</script>
 	{/if}

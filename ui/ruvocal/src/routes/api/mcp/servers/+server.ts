@@ -24,10 +24,7 @@ export async function GET() {
 
 	// Merge built-in + env servers, env takes precedence by name
 	const envNames = new Set(envServers.map((s) => s.name));
-	const allServers = [
-		...BUILTIN_SERVERS.filter((s) => !envNames.has(s.name)),
-		...envServers,
-	];
+	const allServers = [...BUILTIN_SERVERS.filter((s) => !envNames.has(s.name)), ...envServers];
 
 	// Convert internal server config to client MCPServer format
 	const mcpServers: MCPServer[] = allServers.map((server) => ({
