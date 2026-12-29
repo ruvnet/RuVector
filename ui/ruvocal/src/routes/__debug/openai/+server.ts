@@ -1,8 +1,11 @@
 import { json } from "@sveltejs/kit";
 import { config } from "$lib/server/config";
+import { requireAdmin } from "$lib/server/api/utils/requireAuth";
 const DEFAULT_OPENAI_BASE = "https://router.huggingface.co/v1";
 
-export async function GET() {
+export async function GET({ locals }: { locals: App.Locals }) {
+	// Reveals the internal upstream base URL and raw /models output.
+	requireAdmin(locals);
 	const base = (config.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE).replace(/\/$/, "");
 	try {
 		const res = await fetch(`${base}/models`);
