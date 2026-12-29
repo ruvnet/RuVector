@@ -10,8 +10,10 @@
 	let canvas: HTMLCanvasElement;
 
 	onMount(() => {
-		const ctx = canvas.getContext("2d");
-		if (!ctx) return;
+		const context = canvas.getContext("2d");
+		if (!context) return;
+		// Non-null binding so the nested draw() closure keeps the narrowed type.
+		const ctx: CanvasRenderingContext2D = context;
 
 		const dpr = Math.min(window.devicePixelRatio, 2);
 		canvas.width = width * dpr;

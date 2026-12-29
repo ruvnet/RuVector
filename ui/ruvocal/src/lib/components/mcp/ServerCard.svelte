@@ -12,15 +12,15 @@
 	import Switch from "$lib/components/Switch.svelte";
 	import { getMcpServerFaviconUrl } from "$lib/utils/favicon";
 
-	// Check if this is a WASM server
-	const isWasmServer = $derived(server.type === "wasm");
-
 	interface Props {
 		server: MCPServer;
 		isSelected: boolean;
 	}
 
 	let { server, isSelected }: Props = $props();
+
+	// Check if this is a WASM server
+	const isWasmServer = $derived(server.type === "wasm");
 
 	let isLoadingHealth = $state(false);
 

@@ -18,7 +18,7 @@ export async function downloadFile(
 		error(403, "You don't have access to this file.");
 	}
 
-	const mime = file.metadata?.mime;
+	const mime = file.metadata?.mime ?? file.contentType;
 	const name = file.filename;
 
 	const fileStream = collections.bucket.openDownloadStream(file._id);

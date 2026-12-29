@@ -13,6 +13,7 @@ import { existsSync, unlinkSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import { randomUUID } from "crypto";
+import { once } from "events";
 
 // ---------------------------------------------------------------------------
 // Test helpers
@@ -438,7 +439,10 @@ describe("Aggregation", () => {
 		]);
 
 		const result = await coll
-			.aggregate([{ $group: { _id: null, totalAge: { $sum: "$age" }, count: { $sum: 1 } } }])
+			.aggregate<{
+				totalAge: number;
+				count: number;
+			}>([{ $group: { _id: null, totalAge: { $sum: "$age" }, count: { $sum: 1 } } }])
 			.toArray();
 
 		expect(result).toHaveLength(1);
@@ -456,17 +460,42 @@ describe("RvfGridFSBucket", () => {
 		const bucket = new RvfGridFSBucket();
 		const stream = bucket.openUploadStream("test.txt", { contentType: "text/plain" });
 		stream.write(Buffer.from("Hello, RVF!"));
-		await stream.end();
+		stream.end();
+		await once(stream, "finish");
 
 		const chunks = await bucket.openDownloadStream(stream.id).toArray();
 		expect(chunks).toHaveLength(1);
+		expect(Buffer.concat(chunks).toString()).toBe("Hello, RVF!");
+	});
+
+	it("stores multiple chunks (incl. ArrayBuffer) and copies via pipe", async () => {
+		const bucket = new RvfGridFSBucket();
+		const upload = bucket.openUploadStream("src.bin", { metadata: { conversation: "c1" } });
+		upload.write(Buffer.from("ab"));
+		upload.write(new TextEncoder().encode("cde").buffer);
+		upload.end();
+		await once(upload, "finish");
+
+		const [file] = await bucket.find({ filename: "src.bin" }).toArray();
+		expect(file.length).toBe(5);
+		expect(file.metadata?.conversation).toBe("c1");
+
+		const copy = bucket.openUploadStream("copy.bin");
+		bucket.openDownloadStream(file._id).pipe(copy);
+		await once(copy, "finish");
+
+		const copied = await bucket.find({ filename: "copy.bin" }).next();
+		expect(copied).not.toBeNull();
+		const chunks = await bucket.openDownloadStream(copied?._id ?? "").toArray();
+		expect(Buffer.concat(chunks).toString()).toBe("abcde");
 	});
 
 	it("delete file", async () => {
 		const bucket = new RvfGridFSBucket();
 		const stream = bucket.openUploadStream("delete-me.txt");
 		stream.write(Buffer.from("data"));
-		await stream.end();
+		stream.end();
+		await once(stream, "finish");
 
 		await bucket.delete(stream.id);
 		await expect(bucket.openDownloadStream(stream.id).toArray()).rejects.toThrow("File not found");

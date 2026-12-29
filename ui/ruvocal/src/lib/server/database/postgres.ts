@@ -350,11 +350,7 @@ export class PostgresCollection<T extends Record<string, unknown>> {
 	async insertOne(
 		doc: Partial<T> & Record<string, unknown>
 	): Promise<{ insertedId: ObjectId; acknowledged: boolean }> {
-		const id = doc._id
-			? typeof doc._id === "string"
-				? doc._id
-				: (doc._id as ObjectId).toString()
-			: randomUUID();
+		const id = doc._id ? (typeof doc._id === "string" ? doc._id : String(doc._id)) : randomUUID();
 
 		const entries = Object.entries(doc).filter(([k]) => k !== "_id");
 		const cols = ["_id", ...entries.map(([k]) => `"${snakeCase(k)}"`)];

@@ -153,8 +153,9 @@ export async function updateUser(params: {
 		});
 	} else {
 		// user doesn't exist yet, create a new one
-		const { insertedId } = await collections.users.insertOne({
-			_id: new ObjectId(),
+		const newUserId = new ObjectId();
+		await collections.users.insertOne({
+			_id: newUserId,
 			createdAt: new Date(),
 			updatedAt: new Date(),
 			username,
@@ -166,7 +167,7 @@ export async function updateUser(params: {
 			isEarlyAccess,
 		});
 
-		userId = insertedId;
+		userId = newUserId;
 
 		await collections.sessions.insertOne({
 			_id: new ObjectId(),

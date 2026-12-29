@@ -16,6 +16,7 @@
 import { randomUUID } from "crypto";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import { dirname } from "path";
+import { Readable, Writable } from "stream";
 
 // ---------------------------------------------------------------------------
 // ObjectId compatibility
@@ -366,7 +367,7 @@ function toStoredValue(value: unknown): unknown {
 	return value;
 }
 
-function isObjectIdLike(v: unknown): v is { toString(): string } {
+function isObjectIdLike(v: unknown): v is { toHexString(): string; toString(): string } {
 	return (
 		v instanceof ObjectId ||
 		(typeof v === "object" &&
@@ -580,8 +581,9 @@ export class RvfCollection<T = any> {
 	}
 
 	async insertOne(
-		doc: Partial<T> & Record<string, unknown>
+		input: Partial<T> & { _id?: unknown }
 	): Promise<{ insertedId: ObjectId; acknowledged: boolean }> {
+		const doc = input as Record<string, unknown>;
 		const id =
 			doc._id != null
 				? String(doc._id instanceof ObjectId ? doc._id.toString() : doc._id)
@@ -601,7 +603,7 @@ export class RvfCollection<T = any> {
 	}
 
 	async insertMany(
-		docs: Array<Partial<T> & Record<string, unknown>>
+		docs: Array<Partial<T> & { _id?: unknown }>
 	): Promise<{ insertedIds: ObjectId[]; acknowledged: boolean }> {
 		const ids: ObjectId[] = [];
 		for (const doc of docs) {
@@ -681,7 +683,7 @@ export class RvfCollection<T = any> {
 				...((update.$set as Record<string, unknown>) ?? {}),
 				...((update.$setOnInsert as Record<string, unknown>) ?? {}),
 			};
-			await this.insertOne(newDoc as Partial<T> & Record<string, unknown>);
+			await this.insertOne(newDoc as Partial<T>);
 			return { matchedCount: 0, modifiedCount: 0, upsertedCount: 1, acknowledged: true };
 		}
 
@@ -750,27 +752,39 @@ export class RvfCollection<T = any> {
 		return [...values];
 	}
 
-	aggregate(
+	/** R is the shape of the pipeline output (as with the MongoDB driver, it is not checked). */
+	aggregate<R = T>(
 		pipeline: Record<string, unknown>[],
 		_options?: Record<string, unknown>
-	): { next: () => Promise<T | null>; toArray: () => Promise<T[]> } {
-		let _results: T[] | null = null;
+	): {
+		next: () => Promise<R | null>;
+		toArray: () => Promise<R[]>;
+		[Symbol.asyncIterator]: () => AsyncIterator<R>;
+	} {
+		let _results: R[] | null = null;
 		let _idx = 0;
 
-		const getResults = async (): Promise<T[]> => {
+		const getResults = async (): Promise<R[]> => {
 			if (_results !== null) return _results;
-			_results = await this._aggregateInternal(pipeline);
+			_results = (await this._aggregateInternal(pipeline)) as unknown as R[];
 			return _results;
+		};
+		const next = async (): Promise<R | null> => {
+			const results = await getResults();
+			return _idx < results.length ? results[_idx++] : null;
 		};
 
 		return {
-			async next(): Promise<T | null> {
-				const results = await getResults();
-				return _idx < results.length ? results[_idx++] : null;
-			},
-			async toArray(): Promise<T[]> {
-				return getResults();
-			},
+			next,
+			toArray: getResults,
+			[Symbol.asyncIterator]: () => ({
+				next: async (): Promise<IteratorResult<R>> => {
+					const results = await getResults();
+					return _idx < results.length
+						? { value: results[_idx++], done: false }
+						: { value: undefined, done: true };
+				},
+			}),
 		};
 	}
 
@@ -989,7 +1003,7 @@ export class RvfCollection<T = any> {
 				...cleanFilter,
 				...((update.$set as Record<string, unknown>) ?? {}),
 			};
-			await this.insertOne(newDoc as Partial<T> & Record<string, unknown>);
+			await this.insertOne(newDoc as Partial<T>);
 			return { value: await this.findOne(filter) };
 		}
 
@@ -1129,6 +1143,57 @@ export class RvfCursor<T = any> {
 // GridFS replacement — stores files in-memory + RVF
 // ---------------------------------------------------------------------------
 
+/** Metadata of a stored file, as returned by RvfGridFSBucket.find() (GridFSFile subset). */
+export interface RvfGridFSFile {
+	_id: string;
+	filename: string;
+	contentType: string;
+	/** Size in bytes */
+	length: number;
+	metadata?: { conversation?: string; mime?: string; [key: string]: unknown };
+	createdAt: Date;
+}
+
+/**
+ * GridFS upload stream replacement: a Node Writable (so it can be written to,
+ * piped into, and awaited via its "finish" event) that stores the file when it ends.
+ * Like the MongoDB driver's stream it also accepts ArrayBuffers.
+ */
+class RvfUploadStream extends Writable {
+	readonly id: ObjectId;
+	private readonly chunks: Buffer[] = [];
+
+	constructor(
+		private readonly store: (data: Buffer) => void,
+		id: string
+	) {
+		super({ objectMode: true });
+		this.id = new ObjectId(id);
+	}
+
+	_write(
+		chunk: Buffer | Uint8Array | ArrayBuffer | string,
+		_encoding: BufferEncoding,
+		callback: (error?: Error | null) => void
+	): void {
+		this.chunks.push(
+			typeof chunk === "string"
+				? Buffer.from(chunk)
+				: Buffer.from(chunk instanceof ArrayBuffer ? new Uint8Array(chunk) : chunk)
+		);
+		callback();
+	}
+
+	_final(callback: (error?: Error | null) => void): void {
+		try {
+			this.store(Buffer.concat(this.chunks));
+			callback();
+		} catch (err) {
+			callback(err as Error);
+		}
+	}
+}
+
 export class RvfGridFSBucket {
 	private get files() {
 		return getCollection("_files");
@@ -1137,41 +1202,38 @@ export class RvfGridFSBucket {
 	openUploadStream(
 		filename: string,
 		options?: { metadata?: Record<string, unknown>; contentType?: string }
-	) {
+	): RvfUploadStream {
 		const id = randomUUID();
-		const chunks: string[] = [];
-
-		return {
-			id: new ObjectId(id),
-			write(chunk: Buffer | string) {
-				chunks.push(typeof chunk === "string" ? chunk : chunk.toString("base64"));
-			},
-			end: async () => {
-				const data = chunks.join("");
-				this.files.set(id, {
-					_id: id,
-					filename,
-					contentType: options?.contentType ?? "application/octet-stream",
-					length: data.length,
-					data,
-					metadata: options?.metadata ?? {},
-					createdAt: new Date(),
-				});
-				scheduleSave();
-			},
-		};
+		const files = this.files;
+		return new RvfUploadStream((data) => {
+			files.set(id, {
+				_id: id,
+				filename,
+				contentType: options?.contentType ?? "application/octet-stream",
+				length: data.length,
+				data: data.toString("base64"),
+				metadata: options?.metadata ?? {},
+				createdAt: new Date(),
+			});
+			scheduleSave();
+		}, id);
 	}
 
-	openDownloadStream(id: ObjectId | string) {
+	/** GridFS download stream replacement: a Node Readable emitting the file content. */
+	openDownloadStream(id: ObjectId | string): Readable {
 		const fileId = typeof id === "string" ? id : id.toString();
 		const files = this.files;
-		return {
-			async toArray(): Promise<Buffer[]> {
+		return new Readable({
+			read() {
 				const file = files.get(fileId);
-				if (!file) throw new Error("File not found");
-				return [Buffer.from(file.data as string, "base64")];
+				if (!file) {
+					this.destroy(new Error("File not found"));
+					return;
+				}
+				this.push(Buffer.from(file.data as string, "base64"));
+				this.push(null);
 			},
-		};
+		});
 	}
 
 	async delete(id: ObjectId | string) {
@@ -1180,15 +1242,23 @@ export class RvfGridFSBucket {
 		scheduleSave();
 	}
 
-	async find(filter: Record<string, unknown> = {}) {
-		const results: Record<string, unknown>[] = [];
+	/** Cursor-like result (next / toArray), as returned by GridFSBucket.find(). */
+	find(filter: Record<string, unknown> = {}): {
+		next: () => Promise<RvfGridFSFile | null>;
+		toArray: () => Promise<RvfGridFSFile[]>;
+	} {
+		const results: RvfGridFSFile[] = [];
 		for (const doc of this.files.values()) {
 			if (matchesFilter(doc, filter)) {
 				const meta = { ...doc };
 				delete meta.data;
-				results.push(meta);
+				results.push(meta as unknown as RvfGridFSFile);
 			}
 		}
-		return { toArray: async () => results };
+		let idx = 0;
+		return {
+			next: async () => results[idx++] ?? null,
+			toArray: async () => results,
+		};
 	}
 }
