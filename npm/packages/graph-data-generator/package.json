@@ -37,7 +37,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsup src/index.ts --format esm,cjs --dts --clean",
+    "build": "tsup --entry.index src/index.ts --entry.generators/index src/generators/index.ts --entry.schemas/index src/schemas/index.ts --format esm,cjs --dts --clean",
     "build:generators": "tsup src/generators/index.ts --format esm,cjs --dts --out-dir dist/generators",
     "build:schemas": "tsup src/schemas/index.ts --format esm,cjs --dts --out-dir dist/schemas",
     "build:all": "npm run build && npm run build:generators && npm run build:schemas",
