@@ -11,7 +11,7 @@
  */
 
 import { EventEmitter } from 'events';
-import { createHash, randomBytes } from 'crypto';
+import { createPublicKey, randomBytes, verify as verifySignature } from 'crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
 import { join } from 'path';
 
@@ -308,6 +308,31 @@ export class LedgerStore {
 // AUTHENTICATION SERVICE
 // ============================================
 
+// Public keys are raw 32-byte Ed25519 keys, hex-encoded; signatures are 64 bytes, hex-encoded.
+const PUBLIC_KEY_RE = /^[0-9a-f]{64}$/i;
+const SIGNATURE_RE = /^[0-9a-f]{128}$/i;
+const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+
+export function isValidPublicKey(publicKey) {
+    return typeof publicKey === 'string' && PUBLIC_KEY_RE.test(publicKey);
+}
+
+function verifyEd25519(publicKeyHex, message, signatureHex) {
+    if (!isValidPublicKey(publicKeyHex) || typeof signatureHex !== 'string' || !SIGNATURE_RE.test(signatureHex)) {
+        return false;
+    }
+    try {
+        const key = createPublicKey({
+            key: Buffer.concat([ED25519_SPKI_PREFIX, Buffer.from(publicKeyHex, 'hex')]),
+            format: 'der',
+            type: 'spki',
+        });
+        return verifySignature(null, Buffer.from(message, 'utf8'), key, Buffer.from(signatureHex, 'hex'));
+    } catch {
+        return false;
+    }
+}
+
 export class AuthService {
     constructor() {
         this.challenges = new Map();  // nonce -> { challenge, publicKey, expiresAt }
@@ -315,6 +340,9 @@ export class AuthService {
     }
 
     createChallenge(publicKey, deviceId) {
+        if (!isValidPublicKey(publicKey)) {
+            throw new Error('publicKey must be a hex-encoded 32-byte Ed25519 key');
+        }
         const nonce = randomBytes(32).toString('hex');
         const challenge = randomBytes(32).toString('hex');
 
@@ -343,15 +371,12 @@ export class AuthService {
             return { valid: false, error: 'Public key mismatch' };
         }
 
-        // Simple signature verification (in production, use proper Ed25519)
-        const expectedSig = createHash('sha256')
-            .update(challengeData.challenge + publicKey)
-            .digest('hex');
-
-        // For now, accept any signature (real impl would verify Ed25519)
-        // In production: verify Ed25519 signature
-
+        // The nonce is single-use whether or not the signature checks out.
         this.challenges.delete(nonce);
+
+        if (!verifyEd25519(publicKey, challengeData.challenge, signature)) {
+            return { valid: false, error: 'Invalid signature' };
+        }
 
         // Generate token
         const token = randomBytes(32).toString('hex');
@@ -660,10 +685,19 @@ export class GenesisNode extends EventEmitter {
     }
 
     handleAuthChallenge(connectionId, message) {
-        const { nonce, challenge } = this.authService.createChallenge(
-            message.publicKey,
-            message.deviceId
-        );
+        let nonce, challenge;
+        try {
+            ({ nonce, challenge } = this.authService.createChallenge(
+                message.publicKey,
+                message.deviceId
+            ));
+        } catch (err) {
+            this.send(connectionId, {
+                type: 'auth-challenge-response',
+                error: err.message,
+            });
+            return;
+        }
 
         this.send(connectionId, {
             type: 'auth-challenge-response',
@@ -695,7 +729,8 @@ export class GenesisNode extends EventEmitter {
             return;
         }
 
-        const states = this.ledgerStore.getStates(message.publicKey || tokenData.publicKey);
+        // A token only grants access to the ledger of the key it was issued for.
+        const states = this.ledgerStore.getStates(tokenData.publicKey);
 
         this.send(connectionId, {
             type: 'ledger-response',
