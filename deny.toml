@@ -39,6 +39,22 @@ yanked = "warn"
 # auto-resolve most of these as upstreams publish fixes; this list is
 # meant to shrink over time.
 ignore = [
+
+    # curve25519-dalek 4.1.3 — RUSTSEC-2026-0620, scalar multiplication bug in
+    # the AVX-512 backend only. That backend is nightly-only (cfg
+    # curve25519_dalek_backend="unstable_avx512"), which no build here sets;
+    # stable builds use the serial/AVX2 backends. The fix is 5.1, reachable
+    # only via the ed25519-dalek 3 migration (#1573). Re-review 2027-02-01.
+    "RUSTSEC-2026-0620",
+
+    # pqcrypto-dilithium 0.5 — RUSTSEC-2026-0593, the avx2 implementation
+    # accepts non-conforming signatures. No patched release exists (PQClean
+    # is archived; same crate as RUSTSEC-2024-0380). Reached only through
+    # ruvector-dag's non-default `production-crypto` feature, which nothing in
+    # the workspace enables. Remedy is the ML-DSA migration (#1573).
+    # Re-review 2027-02-01.
+    "RUSTSEC-2026-0593",
+
     # ── Real vulnerabilities (need active migration path) ────────────
 
     # NOTE: quick-xml 0.26.0's two DoS advisories (RUSTSEC-2026-0194,
@@ -49,6 +65,12 @@ ignore = [
     # entry here would just be permanent dead-warning noise.
 
     # ── Unmaintained transitive deps (informational, no CVE) ─────────
+
+    # chrono — RUSTSEC-2026-0543 unmaintained notice (informational, no
+    # vulnerability). Used directly and transitively across the workspace;
+    # no drop-in successor yet (jiff migration would be API-wide).
+    # Re-review 2027-03-01.
+    "RUSTSEC-2026-0543",
 
     # proc-macro-error 1.x — unmaintained, transitively required by
     # several proc-macro deps (clap-derive ecosystem). 2.x is API

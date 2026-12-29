@@ -56,20 +56,30 @@ function validateRvfPath(filePath) {
   if (filePath.includes('\0')) {
     throw new Error('Path contains null bytes');
   }
-  // Resolve to absolute, then canonicalize via realpath if it exists
+  // Resolve to absolute, then canonicalize so symlinks cannot escape the roots.
+  // For a path that does not exist yet, canonicalize its nearest existing
+  // ancestor (any number of levels up) and re-append the missing tail; a
+  // dangling symlink anywhere on the path is refused outright because the
+  // write would follow it to wherever it points.
   let resolved = path.resolve(filePath);
-  try {
-    // Resolve symlinks for existing paths to prevent symlink-based escapes
-    resolved = fs.realpathSync(resolved);
-  } catch {
-    // Path doesn't exist yet — resolve the parent directory
-    const parentDir = path.dirname(resolved);
-    try {
-      const realParent = fs.realpathSync(parentDir);
-      resolved = path.join(realParent, path.basename(resolved));
-    } catch {
-      // Parent doesn't exist either — keep the resolved path for the block check
+  const missing = [];
+  let probe = resolved;
+  for (;;) {
+    let exists = true;
+    try { fs.lstatSync(probe); } catch { exists = false; }
+    if (exists) {
+      try {
+        probe = fs.realpathSync(probe);
+      } catch {
+        throw new Error(`Access denied: '${probe}' is a dangling symbolic link`);
+      }
+      resolved = path.join(probe, ...missing);
+      break;
     }
+    const up = path.dirname(probe);
+    if (up === probe) break; // nothing on the path exists: keep the lexical path
+    missing.unshift(path.basename(probe));
+    probe = up;
   }
   // Confine to the working directory plus any roots the operator opted into via
   // RUVECTOR_MCP_ROOTS (path-delimited). Anything else is refused: a denylist
@@ -140,9 +150,15 @@ function jsonResult(obj, isError = false) {
 
 // Native VectorDB stores, as written by `ruvector create/insert`: the
 // dimension lives in a <path>.meta.json sidecar next to the database.
+// The sidecar is a separate path, so it is confined on its own: a symlinked
+// sidecar must not redirect the read or write outside the allowed roots.
+function vectorSidecarPath(dbPath) {
+  return validateRvfPath(`${dbPath}.meta.json`);
+}
+
 function readVectorSidecar(dbPath) {
   try {
-    const meta = JSON.parse(fs.readFileSync(`${dbPath}.meta.json`, 'utf8'));
+    const meta = JSON.parse(fs.readFileSync(vectorSidecarPath(dbPath), 'utf8'));
     const dimension = Number.isInteger(meta.dimension) && meta.dimension > 0 && meta.dimension <= recordValidate.LIMITS.maxDimension
       ? meta.dimension : null;
     return { dimension, metric: typeof meta.metric === 'string' ? meta.metric : 'cosine' };
@@ -2561,6 +2577,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         try {
           const dbPath = validateRvfPath(args.path);
           if (fs.existsSync(dbPath)) throw new Error(`Already exists: ${dbPath}`);
+          const metaPath = vectorSidecarPath(dbPath);
           const dimension = args.dimension;
           if (!Number.isInteger(dimension) || dimension < 1 || dimension > recordValidate.LIMITS.maxDimension) {
             throw new Error(`dimension must be an integer between 1 and ${recordValidate.LIMITS.maxDimension}`);
@@ -2570,7 +2587,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           const { VectorDB } = require('../dist/index.js');
           // The native store is created on first open.
           new VectorDB({ dimensions: dimension, metric, storagePath: dbPath });
-          fs.writeFileSync(`${dbPath}.meta.json`, JSON.stringify({ dimension, metric, version: 1 }));
+          fs.writeFileSync(metaPath, JSON.stringify({ dimension, metric, version: 1 }));
           return jsonResult({ success: true, path: dbPath, dimension, metric });
         } catch (e) { return jsonResult({ success: false, error: e.message }, true); }
       }

@@ -26,25 +26,73 @@ pub trait SnapshotStorage: Send + Sync {
     async fn delete(&self, id: &str) -> Result<()>;
 }
 
+/// Default cap on the decompressed size of one snapshot.
+pub const DEFAULT_MAX_SNAPSHOT_BYTES: u64 = 4 << 30;
+
+/// Cap on the memory bincode may claim while decoding one snapshot. Without a
+/// limit, a crafted length prefix makes the decoder pre-allocate an arbitrary
+/// amount and abort the process before any data is checked.
+const MAX_DECODE_BYTES: usize = {
+    let limit: u64 = 4 << 30;
+    if limit > usize::MAX as u64 {
+        usize::MAX
+    } else {
+        limit as usize
+    }
+};
+
+/// Longest accepted snapshot id (generated ids are 36-character UUIDs).
+const MAX_ID_LEN: usize = 128;
+
 /// Local filesystem storage backend
 pub struct LocalStorage {
     base_path: PathBuf,
+    max_snapshot_bytes: u64,
 }
 
 impl LocalStorage {
     /// Create a new local storage instance
     pub fn new(base_path: PathBuf) -> Self {
-        Self { base_path }
+        Self {
+            base_path,
+            max_snapshot_bytes: DEFAULT_MAX_SNAPSHOT_BYTES,
+        }
+    }
+
+    /// Set the largest decompressed snapshot `load` will accept.
+    pub fn with_max_snapshot_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_snapshot_bytes = max_bytes;
+        self
+    }
+
+    /// Ids become file names inside `base_path`, so only plain names made of
+    /// ASCII letters, digits, `-` and `_` are accepted.
+    fn validate_id(id: &str) -> Result<()> {
+        let ok = !id.is_empty()
+            && id.len() <= MAX_ID_LEN
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if ok {
+            Ok(())
+        } else {
+            Err(SnapshotError::storage(format!(
+                "Invalid snapshot id: {:?}",
+                id
+            )))
+        }
     }
 
     /// Get the path for a snapshot file
-    fn snapshot_path(&self, id: &str) -> PathBuf {
-        self.base_path.join(format!("{}.snapshot.gz", id))
+    fn snapshot_path(&self, id: &str) -> Result<PathBuf> {
+        Self::validate_id(id)?;
+        Ok(self.base_path.join(format!("{}.snapshot.gz", id)))
     }
 
     /// Get the path for a snapshot metadata file
-    fn metadata_path(&self, id: &str) -> PathBuf {
-        self.base_path.join(format!("{}.metadata.json", id))
+    fn metadata_path(&self, id: &str) -> Result<PathBuf> {
+        Self::validate_id(id)?;
+        Ok(self.base_path.join(format!("{}.metadata.json", id)))
     }
 
     /// Compress data using gzip
@@ -58,13 +106,19 @@ impl LocalStorage {
             .map_err(|e| SnapshotError::compression(format!("Finish compression failed: {}", e)))
     }
 
-    /// Decompress gzip data
-    fn decompress(data: &[u8]) -> Result<Vec<u8>> {
-        let mut decoder = GzDecoder::new(data);
+    /// Decompress gzip data, failing once the output exceeds `max_bytes`.
+    fn decompress(data: &[u8], max_bytes: u64) -> Result<Vec<u8>> {
+        let mut decoder = GzDecoder::new(data).take(max_bytes.saturating_add(1));
         let mut decompressed = Vec::new();
         decoder
             .read_to_end(&mut decompressed)
             .map_err(|e| SnapshotError::compression(format!("Decompression failed: {}", e)))?;
+        if decompressed.len() as u64 > max_bytes {
+            return Err(SnapshotError::compression(format!(
+                "Decompressed snapshot exceeds {} bytes",
+                max_bytes
+            )));
+        }
         Ok(decompressed)
     }
 
@@ -90,8 +144,8 @@ impl SnapshotStorage for LocalStorage {
         self.ensure_dir().await?;
 
         let id = snapshot_data.id().to_string();
-        let snapshot_path = self.snapshot_path(&id);
-        let metadata_path = self.metadata_path(&id);
+        let snapshot_path = self.snapshot_path(&id)?;
+        let metadata_path = self.metadata_path(&id)?;
 
         // Serialize snapshot data
         let config = bincode::config::standard();
@@ -130,8 +184,8 @@ impl SnapshotStorage for LocalStorage {
     }
 
     async fn load(&self, id: &str) -> Result<SnapshotData> {
-        let snapshot_path = self.snapshot_path(id);
-        let metadata_path = self.metadata_path(id);
+        let snapshot_path = self.snapshot_path(id)?;
+        let metadata_path = self.metadata_path(id)?;
 
         // Check if files exist
         if !snapshot_path.exists() {
@@ -146,7 +200,7 @@ impl SnapshotStorage for LocalStorage {
         let compressed = fs::read(&snapshot_path).await?;
 
         // Decompress
-        let decompressed = Self::decompress(&compressed)?;
+        let decompressed = Self::decompress(&compressed, self.max_snapshot_bytes)?;
 
         // Verify checksum
         let actual_checksum = Self::calculate_checksum(&decompressed);
@@ -158,7 +212,7 @@ impl SnapshotStorage for LocalStorage {
         }
 
         // Deserialize
-        let config = bincode::config::standard();
+        let config = bincode::config::standard().with_limit::<MAX_DECODE_BYTES>();
         let (snapshot_data, _): (SnapshotData, usize) =
             bincode::decode_from_slice(&decompressed, config)
                 .map_err(|e| SnapshotError::SerializationError(e.to_string()))?;
@@ -196,8 +250,8 @@ impl SnapshotStorage for LocalStorage {
     }
 
     async fn delete(&self, id: &str) -> Result<()> {
-        let snapshot_path = self.snapshot_path(id);
-        let metadata_path = self.metadata_path(id);
+        let snapshot_path = self.snapshot_path(id)?;
+        let metadata_path = self.metadata_path(id)?;
 
         if !snapshot_path.exists() {
             return Err(SnapshotError::SnapshotNotFound(id.to_string()));
@@ -223,7 +277,7 @@ mod tests {
     fn test_compression_roundtrip() {
         let data = b"Hello, World! This is test data for compression.";
         let compressed = LocalStorage::compress(data).unwrap();
-        let decompressed = LocalStorage::decompress(&compressed).unwrap();
+        let decompressed = LocalStorage::decompress(&compressed, 1024).unwrap();
         assert_eq!(data.to_vec(), decompressed);
     }
 
@@ -272,5 +326,101 @@ mod tests {
 
         // Cleanup
         let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    /// A fresh, empty directory for one test.
+    fn scratch_dir(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("ruvector-snapshot-{tag}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Write `<dir>/<id>.snapshot.gz` and a matching metadata file holding
+    /// `serialized` (raw bincode bytes) with a checksum that verifies.
+    fn plant_snapshot(dir: &std::path::Path, id: &str, serialized: &[u8]) {
+        let compressed = LocalStorage::compress(serialized).unwrap();
+        std::fs::write(dir.join(format!("{id}.snapshot.gz")), &compressed).unwrap();
+        let meta = Snapshot {
+            id: id.to_string(),
+            collection_name: "c".to_string(),
+            created_at: chrono::Utc::now(),
+            vectors_count: 0,
+            checksum: LocalStorage::calculate_checksum(serialized),
+            size_bytes: compressed.len() as u64,
+        };
+        std::fs::write(
+            dir.join(format!("{id}.metadata.json")),
+            serde_json::to_string(&meta).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn empty_snapshot_bytes() -> Vec<u8> {
+        let config = CollectionConfig {
+            dimension: 3,
+            metric: DistanceMetric::Cosine,
+            hnsw_config: None,
+        };
+        let data = SnapshotData::new("c".to_string(), config, Vec::new());
+        bincode::encode_to_vec(&data, bincode::config::standard()).unwrap()
+    }
+
+    #[test]
+    fn test_decompress_stops_at_the_output_limit() {
+        // 1 MiB of zeros compresses to about 1 KiB.
+        let compressed = LocalStorage::compress(&vec![0u8; 1 << 20]).unwrap();
+        assert!(LocalStorage::decompress(&compressed, 4096).is_err());
+        assert_eq!(
+            LocalStorage::decompress(&compressed, 1 << 20)
+                .unwrap()
+                .len(),
+            1 << 20
+        );
+    }
+
+    #[tokio::test]
+    async fn test_load_rejects_a_snapshot_larger_than_the_limit() {
+        let dir = scratch_dir("limit");
+        let mut serialized = empty_snapshot_bytes();
+        serialized.extend(std::iter::repeat_n(0u8, 64 * 1024));
+        plant_snapshot(&dir, "big", &serialized);
+
+        let storage = LocalStorage::new(dir.clone()).with_max_snapshot_bytes(16 * 1024);
+        assert!(storage.load("big").await.is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_load_rejects_a_crafted_vector_count() {
+        // A valid empty snapshot ends with the vectors length (varint 0).
+        // Replace it with a 2^40-element length: decoding must fail cleanly
+        // instead of asking the allocator for tens of terabytes.
+        let dir = scratch_dir("count");
+        let mut serialized = empty_snapshot_bytes();
+        assert_eq!(serialized.pop(), Some(0));
+        serialized.push(0xFD); // varint marker for a u64
+        serialized.extend_from_slice(&(1u64 << 40).to_le_bytes());
+        plant_snapshot(&dir, "crafted", &serialized);
+
+        let storage = LocalStorage::new(dir.clone());
+        assert!(storage.load("crafted").await.is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_ids_cannot_leave_the_storage_directory() {
+        let root = scratch_dir("confine");
+        let base = root.join("snapshots");
+        std::fs::create_dir_all(&base).unwrap();
+        // A well-formed snapshot that lives OUTSIDE the storage directory.
+        plant_snapshot(&root, "outside", &empty_snapshot_bytes());
+
+        let storage = LocalStorage::new(base);
+        assert!(storage.load("../outside").await.is_err());
+        assert!(storage.delete("../outside").await.is_err());
+        assert!(root.join("outside.snapshot.gz").exists());
+        assert!(root.join("outside.metadata.json").exists());
+        let _ = std::fs::remove_dir_all(root);
     }
 }

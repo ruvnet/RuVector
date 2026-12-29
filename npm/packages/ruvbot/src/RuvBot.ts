@@ -23,6 +23,7 @@ import {
   readJsonBody,
   isRequestAuthorized,
   isPublicPath,
+  corsAllowOrigin,
   summarizeSession,
   PayloadTooLargeError,
   InvalidJsonError,
@@ -577,7 +578,7 @@ export class RuvBot extends EventEmitter<RuvBotEvents> {
 
   private async startApiServer(config: BotConfig): Promise<void> {
     const port = config.api.port || 3000;
-    const host = config.api.host || '0.0.0.0';
+    const host = config.api.host || '127.0.0.1';
 
     this.httpServer = createServer((req, res) => {
       this.handleApiRequest(req, res).catch((error: unknown) => {
@@ -620,9 +621,13 @@ export class RuvBot extends EventEmitter<RuvBotEvents> {
     const method = req.method || 'GET';
 
     // CORS headers
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    const corsOrigin = corsAllowOrigin(req.headers.origin);
+    res.setHeader('Vary', 'Origin');
+    if (corsOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', corsOrigin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
 
     if (method === 'OPTIONS') {
       res.writeHead(204);

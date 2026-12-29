@@ -279,13 +279,31 @@ export class CypherGenerator {
       return stmt.query;
     }
 
-    let formatted = stmt.query;
-    for (const [key, value] of Object.entries(stmt.parameters)) {
-      const jsonValue = JSON.stringify(value);
-      formatted = formatted.replace(new RegExp(`\\$${key}\\b`, 'g'), jsonValue);
-    }
+    // One pass over the query only: values (which may come from an LLM) are
+    // never re-scanned for placeholders, and a function replacer does not
+    // expand `$&`-style patterns.
+    const params = stmt.parameters;
+    return stmt.query.replace(/\$([A-Za-z_][A-Za-z0-9_]*)\b/g, (match, key: string) =>
+      Object.prototype.hasOwnProperty.call(params, key) ? this.toCypherLiteral(params[key]) : match
+    );
+  }
 
-    return formatted;
+  /**
+   * Render a value as a Cypher literal (strings escaped, map keys quoted)
+   */
+  private toCypherLiteral(value: unknown): string {
+    if (value === null || value === undefined) return 'null';
+    if (typeof value === 'string') return JSON.stringify(value);
+    if (typeof value === 'number') return Number.isFinite(value) ? String(value) : 'null';
+    if (typeof value === 'boolean') return String(value);
+    if (Array.isArray(value)) return `[${value.map(v => this.toCypherLiteral(v)).join(', ')}]`;
+    if (value instanceof Date) return JSON.stringify(value.toISOString());
+    if (typeof value === 'object') {
+      const entries = Object.entries(value as Record<string, unknown>)
+        .map(([k, v]) => `${this.escapeLabel(k)}: ${this.toCypherLiteral(v)}`);
+      return `{${entries.join(', ')}}`;
+    }
+    return JSON.stringify(String(value));
   }
 
   /**

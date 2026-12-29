@@ -8,6 +8,21 @@
 use crate::{log::LogEntry, log::Snapshot, LogIndex, NodeId, Term};
 use serde::{Deserialize, Serialize};
 
+/// Upper bound on the bytes one RPC message may claim while it is decoded.
+///
+/// Messages arrive from peers over the network. Without a limit, a length
+/// prefix of a few bytes (e.g. on a node ID) makes the decoder reserve an
+/// arbitrarily large buffer and abort the process on allocation failure.
+pub const MAX_RPC_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+
+fn decode_message<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+) -> Result<T, bincode::error::DecodeError> {
+    let config = bincode::config::standard().with_limit::<MAX_RPC_MESSAGE_BYTES>();
+    let (compat, _): (bincode::serde::Compat<T>, _) = bincode::decode_from_slice(bytes, config)?;
+    Ok(compat.0)
+}
+
 /// AppendEntries RPC request
 ///
 /// Invoked by leader to replicate log entries; also used as heartbeat
@@ -77,10 +92,7 @@ impl AppendEntriesRequest {
 
     /// Deserialize from bytes
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, bincode::error::DecodeError> {
-        use bincode::config;
-        let (compat, _): (bincode::serde::Compat<Self>, _) =
-            bincode::decode_from_slice(bytes, config::standard())?;
-        Ok(compat.0)
+        decode_message(bytes)
     }
 }
 
@@ -136,10 +148,7 @@ impl AppendEntriesResponse {
 
     /// Deserialize from bytes
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, bincode::error::DecodeError> {
-        use bincode::config;
-        let (compat, _): (bincode::serde::Compat<Self>, _) =
-            bincode::decode_from_slice(bytes, config::standard())?;
-        Ok(compat.0)
+        decode_message(bytes)
     }
 }
 
@@ -185,10 +194,7 @@ impl RequestVoteRequest {
 
     /// Deserialize from bytes
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, bincode::error::DecodeError> {
-        use bincode::config;
-        let (compat, _): (bincode::serde::Compat<Self>, _) =
-            bincode::decode_from_slice(bytes, config::standard())?;
-        Ok(compat.0)
+        decode_message(bytes)
     }
 }
 
@@ -227,10 +233,7 @@ impl RequestVoteResponse {
 
     /// Deserialize from bytes
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, bincode::error::DecodeError> {
-        use bincode::config;
-        let (compat, _): (bincode::serde::Compat<Self>, _) =
-            bincode::decode_from_slice(bytes, config::standard())?;
-        Ok(compat.0)
+        decode_message(bytes)
     }
 }
 
@@ -294,10 +297,7 @@ impl InstallSnapshotRequest {
 
     /// Deserialize from bytes
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, bincode::error::DecodeError> {
-        use bincode::config;
-        let (compat, _): (bincode::serde::Compat<Self>, _) =
-            bincode::decode_from_slice(bytes, config::standard())?;
-        Ok(compat.0)
+        decode_message(bytes)
     }
 }
 
@@ -341,10 +341,7 @@ impl InstallSnapshotResponse {
 
     /// Deserialize from bytes
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, bincode::error::DecodeError> {
-        use bincode::config;
-        let (compat, _): (bincode::serde::Compat<Self>, _) =
-            bincode::decode_from_slice(bytes, config::standard())?;
-        Ok(compat.0)
+        decode_message(bytes)
     }
 }
 
@@ -380,10 +377,7 @@ impl RaftMessage {
 
     /// Deserialize from bytes
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, bincode::error::DecodeError> {
-        use bincode::config;
-        let (compat, _): (bincode::serde::Compat<Self>, _) =
-            bincode::decode_from_slice(bytes, config::standard())?;
-        Ok(compat.0)
+        decode_message(bytes)
     }
 }
 
@@ -418,6 +412,28 @@ mod tests {
 
         assert_eq!(req.term, decoded.term);
         assert_eq!(req.candidate_id, decoded.candidate_id);
+    }
+
+    /// Bincode varint prefix for a u64 that follows in little-endian order.
+    fn varint_u64(v: u64) -> Vec<u8> {
+        let mut out = vec![0xFD];
+        out.extend_from_slice(&v.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn from_bytes_rejects_oversized_string_length() {
+        // term = 1, then a node-id length far beyond the input.
+        let mut bytes = vec![1u8];
+        bytes.extend(varint_u64(1 << 40));
+        assert!(AppendEntriesRequest::from_bytes(&bytes).is_err());
+        assert!(RequestVoteRequest::from_bytes(&bytes).is_err());
+        assert!(InstallSnapshotRequest::from_bytes(&bytes).is_err());
+
+        // Same length behind the RaftMessage envelope tag.
+        let mut env = vec![0u8, 1u8];
+        env.extend(varint_u64(1 << 40));
+        assert!(RaftMessage::from_bytes(&env).is_err());
     }
 
     #[test]

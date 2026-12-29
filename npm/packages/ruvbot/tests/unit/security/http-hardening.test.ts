@@ -14,7 +14,9 @@ import {
   isPublicPath,
   summarizeSession,
   PayloadTooLargeError,
+  corsAllowOrigin,
 } from '../../../src/api/httpGuard.js';
+import { BotConfigSchema } from '../../../src/core/BotConfig.js';
 import { RuvBot } from '../../../src/RuvBot.js';
 import { ChatEnhancer } from '../../../src/core/ChatEnhancer.js';
 
@@ -172,6 +174,30 @@ describe('RuvBot API server', () => {
       method: 'POST', url: '/api/chat', body: `{"message":"${'x'.repeat(2 * 1024 * 1024)}"}`,
     }));
     expect(res.statusCode).toBe(413);
+  });
+});
+
+describe('API network exposure defaults', () => {
+  it('binds the bot API to loopback unless a host is configured', () => {
+    expect(BotConfigSchema.parse({}).api.host).toBe('127.0.0.1');
+  });
+
+  it('does not send a wildcard CORS origin', async () => {
+    const bot = quietBot();
+    const res = await callApi(bot, fakeReq({ url: '/api/sessions', headers: { origin: 'https://evil.example' } }));
+    const headers = (res as unknown as { headers: Record<string, unknown> }).headers;
+    expect(headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('only allows origins listed in RUVBOT_CORS_ORIGINS', () => {
+    const list = 'https://app.example, http://localhost:5173';
+    expect(corsAllowOrigin('https://app.example', list)).toBe('https://app.example');
+    expect(corsAllowOrigin('http://localhost:5173', list)).toBe('http://localhost:5173');
+    expect(corsAllowOrigin('https://evil.example', list)).toBeNull();
+    expect(corsAllowOrigin('null', list)).toBeNull();
+    expect(corsAllowOrigin(undefined, list)).toBeNull();
+    expect(corsAllowOrigin('https://app.example', undefined)).toBeNull();
+    expect(corsAllowOrigin('https://app.example', '*')).toBeNull();
   });
 });
 

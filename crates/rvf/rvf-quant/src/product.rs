@@ -114,17 +114,16 @@ impl ProductQuantizer {
     /// Compute the ADC distance using precomputed tables.
     ///
     /// Sum of table lookups: `dist = sum over s of tables[s][codes[s]]`.
-    /// Uses `get_unchecked` for the inner lookup since `code` is always
-    /// a valid centroid index (0..k) produced by `encode_vec`.
+    /// Codes may come from a stored segment decoded alongside a quantizer
+    /// with `k < 256`, so a code outside its table yields `f32::INFINITY`
+    /// instead of reading past the table.
     pub fn distance_adc(tables: &[Vec<f32>], codes: &[u8]) -> f32 {
         assert_eq!(tables.len(), codes.len());
         let mut dist = 0.0f32;
         for (table, &code) in tables.iter().zip(codes.iter()) {
-            // Safety: code is always in [0, k) as produced by encode_vec,
-            // and each table has exactly k entries. Bounds check with debug_assert.
-            debug_assert!((code as usize) < table.len());
-            unsafe {
-                dist += *table.get_unchecked(code as usize);
+            match table.get(code as usize) {
+                Some(d) => dist += *d,
+                None => return f32::INFINITY,
             }
         }
         dist
@@ -319,6 +318,18 @@ mod tests {
         assert!(
             error_20 <= error_1 + f32::EPSILON,
             "more iterations should not increase error: {error_1} vs {error_20}"
+        );
+    }
+
+    #[test]
+    fn distance_adc_rejects_out_of_range_code() {
+        // A quantizer decoded with k = 2 gives two-entry tables; a stored
+        // code of 200 must not be looked up past the end of the table.
+        let tables = vec![vec![0.5f32, 1.5], vec![2.0f32, 3.0]];
+        assert_eq!(ProductQuantizer::distance_adc(&tables, &[1, 0]), 3.5);
+        assert_eq!(
+            ProductQuantizer::distance_adc(&tables, &[0, 200]),
+            f32::INFINITY
         );
     }
 
