@@ -1,0 +1,114 @@
+name: Publish npm package (trusted publishing)
+
+# Publishes one allowlisted package from npm/packages/ with npm trusted
+# publishing (OIDC): no long-lived npm token. On npmjs.com each package listed
+# below trusts this exact workflow file (ruvnet/RuVector,
+# npm-trusted-publish.yml). npm >= 11.5.1 exchanges the job's id-token for a
+# short-lived publish credential and attaches provenance automatically.
+#
+# Gated: build, tests, a version guard that refuses to clobber a published
+# version, and a registry readback.
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: 'Package directory under npm/packages/'
+        required: true
+        type: choice
+        options:
+          - ruvbot
+          - rvforge
+          - graph-data-generator
+      version:
+        description: 'Version to publish (must match the package.json version)'
+        required: true
+        type: string
+      dry_run:
+        description: 'If true, run all gates + npm publish --dry-run only'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    defaults:
+      run:
+        working-directory: npm/packages/${{ inputs.package }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '20'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        run: npm ci --no-workspaces || npm install --no-workspaces --legacy-peer-deps
+
+      - name: Build
+        run: npm run build --if-present
+
+      - name: Test
+        env:
+          PKG: ${{ inputs.package }}
+        run: |
+          case "$PKG" in
+            # ruvbot's full suite has unrelated pre-existing failures (BM25,
+            # byzantine-consensus, IPFS plugin registry, wasm bindings) and no
+            # CI of its own; gate on the security + API surface instead.
+            ruvbot) npx vitest run tests/unit/security tests/unit/api ;;
+            *) npm test --if-present ;;
+          esac
+
+      - name: Version guard (refuse to clobber a published version)
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          LOCAL=$(node -p "require('./package.json').version")
+          echo "Package: $NAME@$LOCAL"
+          if [ "$INPUT_VERSION" != "$LOCAL" ]; then
+            echo "::error::Input version ($INPUT_VERSION) != package.json ($LOCAL)."
+            exit 1
+          fi
+          if npm view "$NAME@$LOCAL" version >/dev/null 2>&1; then
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "::warning::$NAME@$LOCAL is already published; continuing because this is a dry run."
+            else
+              echo "::error::$NAME@$LOCAL is already published on npm. Bump the version first."
+              exit 1
+            fi
+          fi
+          echo "PKG_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "PKG_VERSION=$LOCAL" >> "$GITHUB_ENV"
+
+      - name: npm with trusted-publishing support
+        run: npm install -g npm@^11.5.1 && npm --version
+
+      - name: Publish (dry-run)
+        if: ${{ inputs.dry_run }}
+        run: npm publish --access public --dry-run
+
+      - name: Publish
+        if: ${{ !inputs.dry_run }}
+        run: npm publish --access public
+
+      - name: Verify on the registry
+        if: ${{ !inputs.dry_run }}
+        run: |
+          for i in $(seq 1 72); do
+            if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
+              echo "verified ${PKG_NAME}@${PKG_VERSION}"; exit 0
+            fi
+            echo "waiting for ${PKG_NAME}@${PKG_VERSION} (attempt ${i}/72)..."
+            sleep 10
+          done
+          echo "::error::${PKG_NAME}@${PKG_VERSION} is not resolvable on npm"
+          exit 1

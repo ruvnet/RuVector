@@ -58,7 +58,7 @@ jobs:
           LOCAL=$(node -p "require('./package.json').version")
           echo "Local version: $LOCAL"
           if npm view "ruvector@$LOCAL" version >/dev/null 2>&1; then
-            # A dry run only exercises the pipeline (incl. the GCP token fetch).
+            # A dry run only exercises the pipeline gates.
             if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
               echo "::warning::ruvector@$LOCAL is already published; continuing because this is a dry run."
             else
@@ -73,30 +73,12 @@ jobs:
             exit 1
           fi
 
-      # The npm token is read from GCP Secret Manager (cognitum-20260110/NPM_TOKEN),
-      # the canonical copy, instead of a GitHub secret that kept drifting from it.
-      # The WIF provider only admits this workflow file on main or a ruvector-v* tag.
-      - name: Authenticate to GCP
-        id: gcp
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
-        with:
-          workload_identity_provider: projects/186366152200/locations/global/workloadIdentityPools/github-ruvector-publish/providers/github
-          service_account: ruvector-npm-publisher@cognitum-20260110.iam.gserviceaccount.com
-          token_format: access_token
-
-      - name: Fetch npm token from GCP Secret Manager
-        env:
-          ACCESS_TOKEN: ${{ steps.gcp.outputs.access_token }}
-        run: |
-          TOKEN=$(curl -fsS -H "Authorization: Bearer ${ACCESS_TOKEN}" \
-            "https://secretmanager.googleapis.com/v1/projects/cognitum-20260110/secrets/NPM_TOKEN/versions/latest:access" \
-            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(Buffer.from(JSON.parse(s).payload.data,'base64').toString().trim()))")
-          if [ -z "$TOKEN" ]; then echo "::error::empty NPM_TOKEN from Secret Manager"; exit 1; fi
-          echo "::add-mask::$TOKEN"
-          # GITHUB_ENV only reaches later steps, so pass the token explicitly here.
-          NPM_USER=$(NODE_AUTH_TOKEN="$TOKEN" npm whoami) || { echo "::error::npm rejected the NPM_TOKEN from Secret Manager"; exit 1; }
-          echo "npm user: $NPM_USER"
-          echo "NODE_AUTH_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+      # npm trusted publishing (OIDC): no long-lived token. npmjs.com trusts
+      # this exact workflow file (ruvnet/RuVector, ruvector-publish.yml) for the
+      # `ruvector` package; npm >= 11.5.1 exchanges the job's id-token for a
+      # short-lived publish credential and attaches provenance automatically.
+      - name: npm with trusted-publishing support
+        run: npm install -g npm@^11.5.1 && npm --version
 
       - name: Publish (dry-run)
         if: ${{ github.event.inputs.dry_run == 'true' }}
