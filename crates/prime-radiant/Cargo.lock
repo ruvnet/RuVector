@@ -881,7 +881,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -981,9 +981,9 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "form_urlencoded"
-version = "1.2.2"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
@@ -1700,7 +1700,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1826,9 +1826,9 @@ dependencies = [
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libloading"
@@ -2666,14 +2666,14 @@ dependencies = [
  "rkyv",
  "roaring",
  "ruvector-attention",
- "ruvector-core 2.5.0",
+ "ruvector-core 2.5.2",
  "ruvector-gnn",
  "ruvector-graph",
  "ruvector-hyperbolic-hnsw",
  "ruvector-mincut 2.3.1",
  "ruvector-nervous-system",
  "ruvector-raft",
- "ruvector-sona 0.2.3",
+ "ruvector-sona 0.2.5",
  "ruvllm",
  "serde",
  "serde_json",
@@ -2843,7 +2843,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3202,15 +3202,15 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags 2.13.2",
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3279,38 +3279,6 @@ dependencies = [
 [[package]]
 name = "ruvector-core"
 version = "2.5.0"
-dependencies = [
- "anyhow",
- "bincode 2.0.1",
- "chrono",
- "crossbeam",
- "dashmap",
- "hnsw_rs",
- "memmap2",
- "ndarray 0.16.1",
- "once_cell",
- "parking_lot",
- "rand 0.8.8",
- "rand_distr",
- "rayon",
- "redb",
- "reqwest",
- "rkyv",
- "rustc_version",
- "ruvector-turboquant 2.3.0",
- "serde",
- "serde_json",
- "sha2",
- "simsimd",
- "thiserror 2.0.21",
- "tracing",
- "unicode-normalization",
- "uuid",
-]
-
-[[package]]
-name = "ruvector-core"
-version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ef0995e2cb88a1db25cf7c2a8b9ee0c171ac8997c87058129d8c1ed65318986"
 dependencies = [
@@ -3342,6 +3310,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruvector-core"
+version = "2.5.2"
+dependencies = [
+ "anyhow",
+ "bincode 2.0.1",
+ "chrono",
+ "crossbeam",
+ "dashmap",
+ "hnsw_rs",
+ "memmap2",
+ "ndarray 0.16.1",
+ "once_cell",
+ "parking_lot",
+ "rand 0.8.8",
+ "rand_distr",
+ "rayon",
+ "redb",
+ "reqwest",
+ "rkyv",
+ "rustc_version",
+ "ruvector-e-means",
+ "ruvector-turboquant 2.3.0",
+ "serde",
+ "serde_json",
+ "sha2",
+ "simsimd",
+ "thiserror 2.0.21",
+ "tracing",
+ "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
+name = "ruvector-e-means"
+version = "0.1.0"
+dependencies = [
+ "rand_chacha",
+ "rand_core 0.6.4",
+]
+
+[[package]]
 name = "ruvector-gnn"
 version = "2.3.1"
 dependencies = [
@@ -3353,7 +3362,7 @@ dependencies = [
  "rand 0.8.8",
  "rand_distr",
  "rayon",
- "ruvector-core 2.5.0",
+ "ruvector-core 2.5.2",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3361,7 +3370,7 @@ dependencies = [
 
 [[package]]
 name = "ruvector-graph"
-version = "2.3.4"
+version = "2.3.5"
 dependencies = [
  "anyhow",
  "bincode 2.0.1",
@@ -3383,7 +3392,7 @@ dependencies = [
  "rayon",
  "rkyv",
  "roaring",
- "ruvector-core 2.5.0",
+ "ruvector-core 2.5.2",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3469,7 +3478,7 @@ dependencies = [
  "futures",
  "parking_lot",
  "rand 0.8.8",
- "ruvector-core 2.5.0",
+ "ruvector-core 2.5.2",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3481,6 +3490,8 @@ dependencies = [
 [[package]]
 name = "ruvector-sona"
 version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c98259e71ec61678cd615cf299d073f8c0fe53374c4e6b5cda3bcdc0bb2e8ff4"
 dependencies = [
  "crossbeam",
  "getrandom 0.2.17",
@@ -3492,9 +3503,7 @@ dependencies = [
 
 [[package]]
 name = "ruvector-sona"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c98259e71ec61678cd615cf299d073f8c0fe53374c4e6b5cda3bcdc0bb2e8ff4"
+version = "0.2.5"
 dependencies = [
  "crossbeam",
  "getrandom 0.2.17",
@@ -3542,8 +3551,8 @@ dependencies = [
  "parking_lot",
  "rand 0.8.8",
  "regex",
- "ruvector-core 2.5.0 (registry+https://github.com/rust-lang/crates.io-index)",
- "ruvector-sona 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
+ "ruvector-core 2.5.0",
+ "ruvector-sona 0.2.3",
  "serde",
  "serde_json",
  "sha2",
@@ -3623,9 +3632,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -4087,7 +4096,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4441,9 +4450,9 @@ checksum = "6d49784317cd0d1ee7ec5c716dd598ec5b4483ea832a2dced265471cc0f690ae"
 
 [[package]]
 name = "url"
-version = "2.5.8"
+version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 dependencies = [
  "form_urlencoded",
  "idna",
@@ -4786,7 +4795,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
