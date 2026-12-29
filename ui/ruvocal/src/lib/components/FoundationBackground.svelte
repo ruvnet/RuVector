@@ -118,7 +118,7 @@
 		time += 0.008;
 
 		// Update particles
-		particles.forEach((p, i) => {
+		particles.forEach((p) => {
 			// Mouse influence
 			const dx = mouseX * width - p.x;
 			const dy = mouseY * height - p.y;

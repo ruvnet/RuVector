@@ -5,7 +5,7 @@
  * Run with: npx vitest run src/lib/wasm/tests/wasm-capabilities.test.ts
  */
 
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
 
 // Mock browser environment
 vi.mock("$app/environment", () => ({

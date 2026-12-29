@@ -14,7 +14,7 @@ export async function GET({ locals }: { locals: App.Locals }) {
 		try {
 			const parsed = JSON.parse(text);
 			length = Array.isArray(parsed?.data) ? parsed.data.length : null;
-		} catch (_err) {
+		} catch {
 			length = null; // ignore parse errors
 		}
 		return json({ base, status: res.status, ok: res.ok, length, sample: text.slice(0, 1000) });

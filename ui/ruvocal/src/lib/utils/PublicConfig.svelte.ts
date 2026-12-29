@@ -1,5 +1,4 @@
 import type { env as publicEnv } from "$env/dynamic/public";
-import { page } from "$app/state";
 import { base } from "$app/paths";
 
 import type { Transporter } from "@sveltejs/kit";

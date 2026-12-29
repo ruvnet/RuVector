@@ -16,7 +16,7 @@
 	import { addSibling } from "$lib/utils/tree/addSibling";
 	import { fetchMessageUpdates, resolveStreamingMode } from "$lib/utils/messageUpdates";
 	import { useSettingsStore } from "$lib/stores/settings.js";
-	import { enabledServers, WASM_SERVER_ID } from "$lib/stores/mcpServers";
+	import { enabledServers } from "$lib/stores/mcpServers";
 	import { browser } from "$app/environment";
 	import {
 		addBackgroundGeneration,
@@ -530,7 +530,7 @@
 	});
 
 	$effect(() => {
-		page.params.id;
+		void page.params.id; // re-run when the conversation changes
 		stopRequested = false;
 	});
 

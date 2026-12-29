@@ -281,6 +281,8 @@
 
 	// Force scroll to bottom when user sends a new message
 	// Pattern: user message + empty assistant message are added together
+	// Initial count only; the $effect below keeps it updated.
+	// svelte-ignore state_referenced_locally
 	let prevMessageCount = $state(messages.length);
 	let forceReattach = $state(0);
 	$effect(() => {

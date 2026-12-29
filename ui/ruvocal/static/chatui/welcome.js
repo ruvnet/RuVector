@@ -140,7 +140,7 @@
 		}
 		animate();
 
-		return { ro: ro };
+		return { ro };
 	}
 
 	function cleanup(refs) {

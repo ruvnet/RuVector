@@ -38,8 +38,12 @@
 		submitLabel = "Add Server",
 	}: Props = $props();
 
+	// The initial* props only seed the editable form fields.
+	// svelte-ignore state_referenced_locally
 	let name = $state(initialName);
+	// svelte-ignore state_referenced_locally
 	let url = $state(initialUrl);
+	// svelte-ignore state_referenced_locally
 	let headers = $state<KeyValuePair[]>(initialHeaders.length > 0 ? [...initialHeaders] : []);
 	let showHeaderValues = $state<Record<number, boolean>>({});
 	let error = $state<string | null>(null);

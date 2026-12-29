@@ -2,7 +2,6 @@
 	import { onMount } from "svelte";
 	import {
 		allMcpServers,
-		selectedServerIds,
 		healthCheckServer,
 		loadWasmTemplate,
 		getWasmGalleryTemplates,
@@ -34,7 +33,6 @@
 
 	// Get WASM server from MCP servers
 	const wasmServer = $derived($allMcpServers.find((s) => s.id === WASM_SERVER_ID));
-	const isWasmEnabled = $derived($selectedServerIds.has(WASM_SERVER_ID));
 	const activeTemplateId = $derived(wasmServer?.wasmTemplateId);
 	const activeTemplateName = $derived(wasmServer?.wasmTemplateName);
 

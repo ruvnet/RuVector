@@ -52,8 +52,8 @@ describe("RvfCollection CRUD", () => {
 
 		const found = await coll.findOne({ name: "Alice" });
 		expect(found).not.toBeNull();
-		expect(found!.name).toBe("Alice");
-		expect(found!.age).toBe(30);
+		expect(found?.name).toBe("Alice");
+		expect(found?.age).toBe(30);
 	});
 
 	it("insertMany and find with toArray", async () => {
@@ -76,7 +76,7 @@ describe("RvfCollection CRUD", () => {
 		expect(result.modifiedCount).toBe(1);
 
 		const updated = await coll.findOne({ name: "Eve" });
-		expect(updated!.age).toBe(23);
+		expect(updated?.age).toBe(23);
 	});
 
 	it("updateOne with upsert", async () => {
@@ -86,7 +86,7 @@ describe("RvfCollection CRUD", () => {
 
 		const found = await coll.findOne({ name: "Frank" });
 		expect(found).not.toBeNull();
-		expect(found!.age).toBe(40);
+		expect(found?.age).toBe(40);
 	});
 
 	it("updateOne with $setOnInsert during upsert", async () => {
@@ -98,7 +98,7 @@ describe("RvfCollection CRUD", () => {
 		);
 
 		const found = await coll.findOne({ name: "Grace" });
-		expect(found!.tags).toEqual(["new"]);
+		expect(found?.tags).toEqual(["new"]);
 	});
 
 	it("updateMany", async () => {
@@ -171,7 +171,7 @@ describe("RvfCollection CRUD", () => {
 			{ returnDocument: "after" }
 		);
 		expect(result.value).not.toBeNull();
-		expect(result.value!.age).toBe(46);
+		expect(result.value?.age).toBe(46);
 	});
 
 	it("findOneAndDelete", async () => {
@@ -180,7 +180,7 @@ describe("RvfCollection CRUD", () => {
 
 		const result = await coll.findOneAndDelete({ name: "Ivan" });
 		expect(result.value).not.toBeNull();
-		expect(result.value!.name).toBe("Ivan");
+		expect(result.value?.name).toBe("Ivan");
 		expect(await coll.countDocuments({})).toBe(0);
 	});
 
@@ -196,8 +196,8 @@ describe("RvfCollection CRUD", () => {
 			{ updateOne: { filter: { name: "B" }, update: { $set: { age: 20 } } } },
 		]);
 
-		expect((await coll.findOne({ name: "A" }))!.age).toBe(10);
-		expect((await coll.findOne({ name: "B" }))!.age).toBe(20);
+		expect((await coll.findOne({ name: "A" }))?.age).toBe(10);
+		expect((await coll.findOne({ name: "B" }))?.age).toBe(20);
 	});
 });
 
@@ -291,37 +291,37 @@ describe("Update operators", () => {
 		const coll = new RvfCollection<TestDoc>("test_inc");
 		await coll.insertOne({ name: "Counter", age: 0 });
 		await coll.updateOne({ name: "Counter" }, { $inc: { age: 5 } });
-		expect((await coll.findOne({ name: "Counter" }))!.age).toBe(5);
+		expect((await coll.findOne({ name: "Counter" }))?.age).toBe(5);
 	});
 
 	it("$push", async () => {
 		const coll = new RvfCollection<TestDoc>("test_push");
 		await coll.insertOne({ name: "Tags", tags: ["a"] });
 		await coll.updateOne({ name: "Tags" }, { $push: { tags: "b" } });
-		expect((await coll.findOne({ name: "Tags" }))!.tags).toEqual(["a", "b"]);
+		expect((await coll.findOne({ name: "Tags" }))?.tags).toEqual(["a", "b"]);
 	});
 
 	it("$push with $each", async () => {
 		const coll = new RvfCollection<TestDoc>("test_push_each");
 		await coll.insertOne({ name: "Tags", tags: [] });
 		await coll.updateOne({ name: "Tags" }, { $push: { tags: { $each: ["x", "y"] } } });
-		expect((await coll.findOne({ name: "Tags" }))!.tags).toEqual(["x", "y"]);
+		expect((await coll.findOne({ name: "Tags" }))?.tags).toEqual(["x", "y"]);
 	});
 
 	it("$pull", async () => {
 		const coll = new RvfCollection<TestDoc>("test_pull");
 		await coll.insertOne({ name: "Tags", tags: ["a", "b", "c"] });
 		await coll.updateOne({ name: "Tags" }, { $pull: { tags: "b" } });
-		expect((await coll.findOne({ name: "Tags" }))!.tags).toEqual(["a", "c"]);
+		expect((await coll.findOne({ name: "Tags" }))?.tags).toEqual(["a", "c"]);
 	});
 
 	it("$addToSet", async () => {
 		const coll = new RvfCollection<TestDoc>("test_addtoset");
 		await coll.insertOne({ name: "Tags", tags: ["a"] });
 		await coll.updateOne({ name: "Tags" }, { $addToSet: { tags: "a" } });
-		expect((await coll.findOne({ name: "Tags" }))!.tags).toEqual(["a"]);
+		expect((await coll.findOne({ name: "Tags" }))?.tags).toEqual(["a"]);
 		await coll.updateOne({ name: "Tags" }, { $addToSet: { tags: "b" } });
-		expect((await coll.findOne({ name: "Tags" }))!.tags).toEqual(["a", "b"]);
+		expect((await coll.findOne({ name: "Tags" }))?.tags).toEqual(["a", "b"]);
 	});
 
 	it("$unset", async () => {
@@ -329,7 +329,8 @@ describe("Update operators", () => {
 		await coll.insertOne({ name: "Nested", nested: { field: "val" } });
 		await coll.updateOne({ name: "Nested" }, { $unset: { nested: "" } });
 		const doc = await coll.findOne({ name: "Nested" });
-		expect(doc!.nested).toBeUndefined();
+		expect(doc).not.toBeNull();
+		expect(doc?.nested).toBeUndefined();
 	});
 });
 
@@ -425,7 +426,7 @@ describe("Aggregation", () => {
 
 		const first = await coll.aggregate([{ $sort: { age: 1 } }]).next();
 		expect(first).not.toBeNull();
-		expect(first!.age).toBe(10);
+		expect(first?.age).toBe(10);
 	});
 
 	it("$group with $sum", async () => {
@@ -489,8 +490,8 @@ describe("Multi-tenant", () => {
 
 		expect(await tenantA.countDocuments({})).toBe(1);
 		expect(await tenantB.countDocuments({})).toBe(1);
-		expect((await tenantA.findOne({}))!.name).toBe("Alice");
-		expect((await tenantB.findOne({}))!.name).toBe("Bob");
+		expect((await tenantA.findOne({}))?.name).toBe("Alice");
+		expect((await tenantB.findOne({}))?.name).toBe("Bob");
 
 		// Global collection should be empty (tenants don't pollute it)
 		expect(await coll.countDocuments({})).toBe(0);

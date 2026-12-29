@@ -212,8 +212,8 @@ function jsonbPath(dotPath: string): string {
 	const col = `"${snakeCase(parts[0])}"`;
 	if (parts.length === 1) return col;
 	// JSONB deep access: data->'messages'->>'from'
-	const jsonParts = parts.slice(1);
-	const last = jsonParts.pop()!;
+	const jsonParts = parts.slice(1, -1);
+	const last = parts[parts.length - 1];
 	let expr = col;
 	for (const p of jsonParts) {
 		expr += `->'${p}'`;
@@ -235,8 +235,6 @@ function updateToSet(update: Record<string, unknown>, startIdx: number): UpdateO
 	const setClauses: string[] = [];
 	const values: unknown[] = [];
 	let idx = startIdx;
-
-	const setFields = (update.$set as Record<string, unknown>) ?? update;
 
 	// If update has no operators, treat the whole thing as $set
 	const hasOperators = Object.keys(update).some((k) => k.startsWith("$"));

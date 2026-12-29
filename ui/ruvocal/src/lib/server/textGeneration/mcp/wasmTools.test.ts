@@ -3,7 +3,7 @@
  * Tests all 15 rvAgent tools with edge cases and performance benchmarks
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 
 // Import the tool execution state and function
 // We'll need to create a test helper since the actual implementation is in toolInvocation.ts

@@ -107,10 +107,6 @@
 		filter: drop-shadow(0 0 20px rgba(232, 166, 52, 0.15));
 	}
 
-	.animate-in {
-		animation: pixelIn 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
-	}
-
 	@keyframes pixelIn {
 		0% {
 			filter: blur(8px);

@@ -944,9 +944,7 @@ Example: {"query": "security"}`,
 			let firstToolDeltaLogged = false;
 			let sawToolCall = false;
 			let tokenCount = 0;
-			let chunkCount = 0;
 			for await (const chunk of completionStream) {
-				chunkCount++;
 				const choice = chunk.choices?.[0];
 				const delta = choice?.delta;
 				if (!delta) continue;

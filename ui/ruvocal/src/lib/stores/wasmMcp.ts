@@ -6,7 +6,7 @@
 
 import { writable, derived, get } from "svelte/store";
 import { browser } from "$app/environment";
-import { loadWasm, isWasmLoaded, getWasm } from "$lib/wasm";
+import { loadWasm } from "$lib/wasm";
 import type { WasmMcpServer, WasmGallery, GalleryTemplate, SearchResult } from "$lib/wasm";
 import * as idb from "$lib/wasm/idb";
 

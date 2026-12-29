@@ -49,20 +49,20 @@
 	onDestroy(destroy);
 
 	$effect(() => {
-		scrollNode &&
-			untrack(() => {
-				if (scrollNode) {
-					destroy();
+		if (!scrollNode) return;
+		untrack(() => {
+			if (scrollNode) {
+				destroy();
 
-					if (window.ResizeObserver) {
-						observer = new ResizeObserver(() => {
-							updateVisibility();
-						});
-						observer.observe(scrollNode);
-					}
-					scrollNode.addEventListener("scroll", updateVisibility);
+				if (window.ResizeObserver) {
+					observer = new ResizeObserver(() => {
+						updateVisibility();
+					});
+					observer.observe(scrollNode);
 				}
-			});
+				scrollNode.addEventListener("scroll", updateVisibility);
+			}
+		});
 	});
 </script>
 

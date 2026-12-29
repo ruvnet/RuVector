@@ -36,7 +36,7 @@
 
 	let conversations = $state(data.conversations);
 	$effect(() => {
-		data.conversations && untrack(() => (conversations = data.conversations));
+		if (data.conversations) untrack(() => (conversations = data.conversations));
 	});
 
 	let isNavCollapsed = $state(false);

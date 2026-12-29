@@ -53,6 +53,8 @@ export class ObjectId {
 
 // Type aliases for MongoDB compatibility
 export type WithId<T> = T & { _id: string | ObjectId };
+// T is unused but kept so call sites match the MongoDB driver's generic signature.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export type AnyBulkWriteOperation<T> = Record<string, unknown>;
 export type FindCursor<T> = RvfCursor<T>;
 export type Collection<T> = RvfCollection<T>;
@@ -82,7 +84,7 @@ let _saveTimer: ReturnType<typeof setTimeout> | null = null;
 const SAVE_DEBOUNCE_MS = 500;
 
 // Multi-tenant: per-tenant stores keyed by tenantId
-let _tenantStores: Map<string, Map<string, Map<string, Record<string, unknown>>>> = new Map();
+const _tenantStores: Map<string, Map<string, Map<string, Record<string, unknown>>>> = new Map();
 let _multiTenantEnabled = false;
 
 export function enableMultiTenant(enabled = true): void {
@@ -94,10 +96,12 @@ export function isMultiTenant(): boolean {
 }
 
 function getTenantStore(tenantId: string): Map<string, Map<string, Record<string, unknown>>> {
-	if (!_tenantStores.has(tenantId)) {
-		_tenantStores.set(tenantId, new Map());
+	let store = _tenantStores.get(tenantId);
+	if (!store) {
+		store = new Map();
+		_tenantStores.set(tenantId, store);
 	}
-	return _tenantStores.get(tenantId)!;
+	return store;
 }
 
 export function listTenants(): string[] {
@@ -219,12 +223,21 @@ export function flushToDisk(): void {
 
 function getCollection(name: string, tenantId?: string): Map<string, Record<string, unknown>> {
 	if (tenantId) {
-		const tenantStore = getTenantStore(tenantId);
-		if (!tenantStore.has(name)) tenantStore.set(name, new Map());
-		return tenantStore.get(name)!;
+		return getOrCreate(getTenantStore(tenantId), name);
 	}
-	if (!_store.has(name)) _store.set(name, new Map());
-	return _store.get(name)!;
+	return getOrCreate(_store, name);
+}
+
+function getOrCreate(
+	store: Map<string, Map<string, Record<string, unknown>>>,
+	name: string
+): Map<string, Record<string, unknown>> {
+	let coll = store.get(name);
+	if (!coll) {
+		coll = new Map();
+		store.set(name, coll);
+	}
+	return coll;
 }
 
 // ---------------------------------------------------------------------------
@@ -561,7 +574,7 @@ export class RvfCollection<T = any> {
 
 	find(
 		filter: Record<string, unknown> = {},
-		options?: { projection?: Record<string, 0 | 1> }
+		_options?: { projection?: Record<string, 0 | 1> }
 	): RvfCursor<T> {
 		return new RvfCursor<T>(this.collectionName, filter, this._tenantId);
 	}
@@ -741,13 +754,12 @@ export class RvfCollection<T = any> {
 		pipeline: Record<string, unknown>[],
 		_options?: Record<string, unknown>
 	): { next: () => Promise<T | null>; toArray: () => Promise<T[]> } {
-		const self = this;
 		let _results: T[] | null = null;
 		let _idx = 0;
 
 		const getResults = async (): Promise<T[]> => {
 			if (_results !== null) return _results;
-			_results = await self._aggregateInternal(pipeline);
+			_results = await this._aggregateInternal(pipeline);
 			return _results;
 		};
 
@@ -810,8 +822,9 @@ export class RvfCollection<T = any> {
 
 				for (const doc of results) {
 					const key = groupId ? String(getNestedValue(doc, groupId.replace("$", ""))) : "__all__";
-					if (!groups.has(key)) groups.set(key, []);
-					groups.get(key)!.push(doc);
+					const bucket = groups.get(key);
+					if (bucket) bucket.push(doc);
+					else groups.set(key, [doc]);
 				}
 
 				results = [];
@@ -1171,7 +1184,8 @@ export class RvfGridFSBucket {
 		const results: Record<string, unknown>[] = [];
 		for (const doc of this.files.values()) {
 			if (matchesFilter(doc, filter)) {
-				const { data, ...meta } = doc;
+				const meta = { ...doc };
+				delete meta.data;
 				results.push(meta);
 			}
 		}

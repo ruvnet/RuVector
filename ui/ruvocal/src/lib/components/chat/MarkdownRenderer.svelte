@@ -15,6 +15,8 @@
 
 	let { content, sources = [], loading = false }: Props = $props();
 
+	// Synchronous first render; later content/sources changes are processed by the worker.
+	// svelte-ignore state_referenced_locally
 	let blocks: BlockToken[] = $state(processBlocksSync(content, sources));
 	let worker: Worker | null = null;
 	let latestRequestId = 0;

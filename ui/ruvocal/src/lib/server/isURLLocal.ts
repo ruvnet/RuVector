@@ -58,7 +58,7 @@ export function isURLStringLocal(url: string) {
 	try {
 		const urlObj = new URL(url);
 		return isURLLocal(urlObj);
-	} catch (e) {
+	} catch {
 		// assume local if URL parsing fails
 		return true;
 	}
