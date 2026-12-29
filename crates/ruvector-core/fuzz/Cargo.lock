@@ -13,9 +13,9 @@ dependencies = [
 
 [[package]]
 name = "anyhow"
-version = "1.0.102"
+version = "1.0.104"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
+checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "arbitrary"
@@ -727,7 +727,7 @@ checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 
 [[package]]
 name = "ruvector-core"
-version = "2.5.1"
+version = "2.5.2"
 dependencies = [
  "anyhow",
  "bincode",
@@ -740,6 +740,7 @@ dependencies = [
  "rand_distr",
  "rkyv",
  "rustc_version",
+ "ruvector-e-means",
  "ruvector-turboquant",
  "serde",
  "serde_json",
@@ -757,6 +758,14 @@ dependencies = [
  "arbitrary",
  "libfuzzer-sys",
  "ruvector-core",
+]
+
+[[package]]
+name = "ruvector-e-means"
+version = "0.1.0"
+dependencies = [
+ "rand_chacha",
+ "rand_core",
 ]
 
 [[package]]
@@ -811,9 +820,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.149"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83fc039473c5595ace860d8c4fafa220ff474b3fc6bfdb4293327f1a37e94d86"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
