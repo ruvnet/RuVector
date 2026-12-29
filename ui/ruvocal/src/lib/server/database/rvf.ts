@@ -32,6 +32,13 @@ export class ObjectId {
 	toHexString() {
 		return this._id;
 	}
+	/**
+	 * bson's ObjectId constructor accepts ObjectId-like objects only when they expose
+	 * `id` (it then reads toHexString()), so `new mongodb.ObjectId(rvfId)` works.
+	 */
+	get id() {
+		return this._id;
+	}
 	equals(other: ObjectId | string) {
 		const otherStr = typeof other === "string" ? other : other.toString();
 		return this._id === otherStr;
@@ -68,6 +75,8 @@ interface RvfFile {
 }
 
 let _store: Map<string, Map<string, Record<string, unknown>>> = new Map();
+// Unique indexes registered via createIndex(..., { unique: true }), keyed by collection name.
+const _uniqueIndexes: Map<string, string[][]> = new Map();
 let _dbPath: string = "";
 let _saveTimer: ReturnType<typeof setTimeout> | null = null;
 const SAVE_DEBOUNCE_MS = 500;
@@ -281,11 +290,11 @@ function matchesFilter(doc: Record<string, unknown>, filter: Record<string, unkn
 						if (docVal === opVal) return false;
 						break;
 					case "$in":
-						if (!Array.isArray(opVal) || !opVal.some((v) => matches(docVal, v)))
+						if (!Array.isArray(opVal) || !opVal.some((v) => matchesValue(docVal, v)))
 							return false;
 						break;
 					case "$nin":
-						if (Array.isArray(opVal) && opVal.some((v) => matches(docVal, v)))
+						if (Array.isArray(opVal) && opVal.some((v) => matchesValue(docVal, v)))
 							return false;
 						break;
 					case "$not": {
@@ -309,9 +318,39 @@ function matchesFilter(doc: Record<string, unknown>, filter: Record<string, unkn
 			continue;
 		}
 
-		if (!matches(docVal, val)) return false;
+		if (!matchesValue(docVal, val)) return false;
 	}
 	return true;
+}
+
+/**
+ * MongoDB equality semantics for a document value: an array field matches a
+ * scalar query value when any of its elements matches it.
+ */
+function matchesValue(docVal: unknown, val: unknown): boolean {
+	if (matches(docVal, val)) return true;
+	return Array.isArray(docVal) && !Array.isArray(val) && docVal.some((el) => matches(el, val));
+}
+
+/**
+ * Stored documents hold ObjectId-like values as their string form, the same as
+ * `_id` and as what is persisted to disk (via toJSON). Converting on write keeps the
+ * in-memory state identical to the state after a reload, so a reference such as
+ * `settings.userId` equals the `_id` of the document it points to.
+ */
+function toStoredValue(value: unknown): unknown {
+	if (isObjectIdLike(value)) return value.toString();
+	if (Array.isArray(value)) return value.map(toStoredValue);
+	if (
+		typeof value === "object" &&
+		value !== null &&
+		Object.getPrototypeOf(value) === Object.prototype
+	) {
+		return Object.fromEntries(
+			Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, toStoredValue(v)])
+		);
+	}
+	return value;
 }
 
 function isObjectIdLike(v: unknown): v is { toString(): string } {
@@ -332,7 +371,8 @@ function matches(a: unknown, b: unknown): boolean {
 function getNestedValue(obj: Record<string, unknown>, path: string): unknown {
 	const parts = path.split(".");
 	let current: unknown = obj;
-	for (const part of parts) {
+	for (let i = 0; i < parts.length; i++) {
+		const part = parts[i];
 		if (current === null || current === undefined) return undefined;
 		if (typeof current === "object" && !Array.isArray(current)) {
 			current = (current as Record<string, unknown>)[part];
@@ -341,13 +381,17 @@ function getNestedValue(obj: Record<string, unknown>, path: string): unknown {
 			if (!isNaN(idx)) {
 				current = current[idx];
 			} else {
-				// Array field access — check any element
-				return current.some(
-					(item) =>
-						typeof item === "object" &&
-						item !== null &&
-						getNestedValue(item as Record<string, unknown>, part) !== undefined
-				);
+				// Array field access (MongoDB semantics): "messages.from" over an array of
+				// sub-documents yields the array of each element's value for the rest of
+				// the path, or undefined when no element has it.
+				const rest = parts.slice(i).join(".");
+				const values = current.flatMap((item) => {
+					if (typeof item !== "object" || item === null) return [];
+					const v = getNestedValue(item as Record<string, unknown>, rest);
+					if (v === undefined) return [];
+					return Array.isArray(v) ? v : [v];
+				});
+				return values.length > 0 ? values : undefined;
 			}
 		} else {
 			return undefined;
@@ -369,14 +413,14 @@ function applyUpdate(doc: Record<string, unknown>, update: Record<string, unknow
 		for (const key of Object.keys(doc)) {
 			if (key !== "_id") delete doc[key];
 		}
-		Object.assign(doc, update, { _id: id });
+		Object.assign(doc, toStoredValue(update), { _id: id });
 		doc.updatedAt = new Date();
 		return;
 	}
 
 	if (update.$set) {
 		for (const [key, val] of Object.entries(update.$set as Record<string, unknown>)) {
-			setNestedValue(doc, key, val);
+			setNestedValue(doc, key, toStoredValue(val));
 		}
 	}
 
@@ -528,12 +572,13 @@ export class RvfCollection<T = any> {
 				: randomUUID();
 
 		const record: Record<string, unknown> = {
-			...doc,
+			...(toStoredValue(doc) as Record<string, unknown>),
 			_id: id,
 			createdAt: doc.createdAt ?? new Date(),
 			updatedAt: doc.updatedAt ?? new Date(),
 		};
 
+		this.assertUnique(record, id);
 		this.docs.set(id, record);
 		scheduleSave();
 		return { insertedId: new ObjectId(id), acknowledged: true };
@@ -779,10 +824,37 @@ export class RvfCollection<T = any> {
 	}
 
 	async createIndex(
-		_spec: Record<string, unknown>,
-		_options?: Record<string, unknown>
+		spec: Record<string, unknown>,
+		options?: Record<string, unknown>
 	): Promise<void> {
-		// No-op — in-memory store doesn't need indexes
+		// Lookups are linear scans, so plain indexes are no-ops. Unique indexes are a
+		// constraint, not an optimisation, and callers rely on them (e.g. the migration
+		// lock in $lib/migrations/lock.ts), so they are recorded and enforced on insert.
+		if (!options?.unique) return;
+		const fields = Object.keys(spec);
+		if (fields.length === 0) return;
+		const existing = _uniqueIndexes.get(this.collectionName) ?? [];
+		if (!existing.some((f) => f.join("\0") === fields.join("\0"))) {
+			_uniqueIndexes.set(this.collectionName, [...existing, fields]);
+		}
+	}
+
+	/** Throws a MongoDB-style E11000 error if `record` would violate a unique index. */
+	private assertUnique(record: Record<string, unknown>, id: string): void {
+		for (const fields of _uniqueIndexes.get(this.collectionName) ?? []) {
+			const key = (doc: Record<string, unknown>) =>
+				JSON.stringify(fields.map((f) => getNestedValue(doc, f) ?? null));
+			const recordKey = key(record);
+			for (const [otherId, doc] of this.docs) {
+				if (otherId !== id && key(doc) === recordKey) {
+					const err = new Error(
+						`E11000 duplicate key error collection: ${this.collectionName} index: ${fields.join("_1_")}_1 dup key: ${recordKey}`
+					) as Error & { code: number };
+					err.code = 11000;
+					throw err;
+				}
+			}
+		}
 	}
 
 	listIndexes() {

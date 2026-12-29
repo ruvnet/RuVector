@@ -1,3 +1,4 @@
+import { building } from "$app/environment";
 import { config } from "$lib/server/config";
 import type { ChatTemplateInput } from "$lib/types/Template";
 import { z } from "zod";
@@ -491,7 +492,13 @@ const rebuildModels = async (): Promise<ModelsRefreshSummary> => {
 	return applyModelState(newModels, startedAt);
 };
 
-await rebuildModels();
+// Model discovery needs a live OpenAI-compatible provider. SvelteKit imports server
+// modules during `vite build` (route analysis / prerender), where no provider exists,
+// so skip discovery at build time. Runtime behaviour is unchanged: the server still
+// fails fast at startup if OPENAI_BASE_URL is missing or no models can be loaded.
+if (!building) {
+	await rebuildModels();
+}
 
 export const refreshModels = async (): Promise<ModelsRefreshSummary> => {
 	if (inflightRefresh) {
