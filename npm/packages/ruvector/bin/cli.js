@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { serializeStore, resolveIntelStorePath } = require('./intel-store');
 const memoryStore = require('./memory-store');
+const { MIN_SEMANTIC_SCORE, keywordMatches } = require('./suggest-context');
 const recordValidate = require('./record-validate');
 
 // Lazy load ora (spinner) - only needed for commands with progress indicators
@@ -5304,12 +5305,6 @@ hooksCmd.command('route').description('Route task to agent').argument('<task...>
   console.log(JSON.stringify({ task: task.join(' '), recommended: result.agent, confidence: result.confidence, reasoning: result.reason }, null, 2));
 });
 
-hooksCmd.command('suggest-context').description('Suggest relevant context').action(() => {
-  const intel = new Intelligence();
-  const stats = intel.stats();
-  console.log(`RuVector Intelligence: ${stats.total_patterns} learned patterns, ${stats.total_errors} error fixes available. Use 'ruvector hooks route' for agent suggestions.`);
-});
-
 /**
  * Choose the hook embedder without bypassing ADR-210's rollout flags.
  * Existing stores are authoritative under `auto`: an ONNX-stamped store uses
@@ -5334,6 +5329,27 @@ function hooksUseSemanticEmbedder(intel, forceSemantic) {
   const legacyOnnx = String(process.env.RUVECTOR_ONNX || '').trim() === '1';
   return explicitAuto || legacyOnnx;
 }
+
+hooksCmd.command('suggest-context').description('Suggest memories relevant to the prompt in the UserPromptSubmit JSON on stdin').option('-k, --top-k <n>', 'Results', '3').action(async (opts) => {
+  if (require('tty').isatty(0)) return; // no hook payload to wait for
+  const { prompt } = readHookStdin();
+  if (typeof prompt !== 'string' || !prompt.trim()) return;
+  const intel = new Intelligence();
+  releaseIntelLock(intel.intelPath); // read-only: do not block other hooks while the model loads
+  const topK = parseInt(opts.topK);
+  let matches;
+  if (hooksUseSemanticEmbedder(intel, false)) {
+    const results = await intel.recallAsync(prompt, topK);
+    // The engine falls back to hash embeddings when the model cannot load; those scores mean nothing.
+    if (intel.engine?.getActiveProvenance?.().embedderKind === 'onnx-minilm') {
+      matches = results.filter(r => r.score >= MIN_SEMANTIC_SCORE);
+    }
+  }
+  matches = matches || keywordMatches(intel.data.memories, prompt, topK);
+  if (matches.length === 0) return;
+  console.log('RuVector memories related to this prompt:');
+  for (const m of matches) console.log(`- [${m.memory_type || 'general'}] ${String(m.content || '').replace(/\s+/g, ' ').slice(0, 200)}`);
+});
 
 hooksCmd.command('remember').description('Store in memory').requiredOption('-t, --type <type>', 'Memory type').option('--silent', 'Suppress output').option('--semantic', 'Use ONNX semantic embeddings (slower, better quality)').option('--stdin', 'Append the subject of the Claude Code hook JSON on stdin (file path, command, pattern or agent type)').argument('[content...]', 'Content').action(async (contentArgs, opts) => {
   const content = [...(contentArgs || [])];
