@@ -517,7 +517,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         mode: mode.clone(),
     });
 
-    let app = Router::new()
+    let app = build_router(state);
+
+    let port: u16 = std::env::var("RUVBRAIN_PORT")
+        .unwrap_or_else(|_| "9876".to_string())
+        .parse()
+        .unwrap_or(9876);
+    let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{port}")).await?;
+    eprintln!("mcp-brain-server-local listening on http://127.0.0.1:{port}");
+    eprintln!("  mode:  {mode}");
+    eprintln!("  db:    {path}");
+    eprintln!("  blobs: {blobs}");
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+    Ok(())
+}
+
+fn build_router(state: SharedState) -> Router {
+    Router::new()
         .route("/health", get(health))
         .route("/brain/info", get(brain_info))
         .route("/brain/store_mode", get(store_mode_handler))
@@ -538,22 +557,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/preference_pairs", get(list_preference_pairs))
         .route("/preference_pairs", post(create_preference_pair))
         .route("/learning/stats", get(learning_stats))
-        .with_state(state);
+        .with_state(state)
+        // Unauthenticated loopback server: refuse DNS-rebound Host names so a
+        // web page in the user's browser cannot read or write the brain.
+        .layer(axum::middleware::from_fn(require_loopback_host))
+}
 
-    let port: u16 = std::env::var("RUVBRAIN_PORT")
-        .unwrap_or_else(|_| "9876".to_string())
-        .parse()
-        .unwrap_or(9876);
-    let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{port}")).await?;
-    eprintln!("mcp-brain-server-local listening on http://127.0.0.1:{port}");
-    eprintln!("  mode:  {mode}");
-    eprintln!("  db:    {path}");
-    eprintln!("  blobs: {blobs}");
+/// True when `host` (a `Host` header value, optionally with a port) names
+/// the local machine: `localhost`, a loopback IPv4 address or `[::1]`.
+fn is_loopback_host(host: &str) -> bool {
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((inner, _)) => inner,
+            None => return false,
+        }
+    } else {
+        host.rsplit_once(':').map_or(host, |(name, _)| name)
+    };
+    name.eq_ignore_ascii_case("localhost")
+        || name
+            .parse::<std::net::IpAddr>()
+            .map_or(false, |ip| ip.is_loopback())
+}
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
-    Ok(())
+async fn require_loopback_host(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    match req.headers().get(axum::http::header::HOST) {
+        // Browsers always send Host; a request without one is not a
+        // DNS-rebinding vector.
+        None => next.run(req).await,
+        Some(v) if v.to_str().map_or(false, is_loopback_host) => next.run(req).await,
+        Some(_) => (StatusCode::FORBIDDEN, "forbidden host").into_response(),
+    }
 }
 
 async fn shutdown_signal() {
@@ -1584,4 +1621,75 @@ async fn learning_stats(State(st): State<SharedState>) -> Json<serde_json::Value
         "schema_version": schema_version,
         "store_mode": st.mode,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    fn test_router() -> Router {
+        let conn = Connection::open_in_memory().unwrap();
+        ensure_schema(&conn).unwrap();
+        let blob_dir = std::env::temp_dir()
+            .join(format!("brain-local-host-test-{}", std::process::id()))
+            .to_string_lossy()
+            .into_owned();
+        build_router(Arc::new(AppState {
+            db: Mutex::new(conn),
+            index: Mutex::new(VectorIndex::new()),
+            blob_dir,
+            mode: "sqlite".into(),
+        }))
+    }
+
+    async fn status_with_host(app: &Router, method: &str, path: &str, host: &str) -> StatusCode {
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", host)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"category":"note","content":"hello","embedding":[1.0]}"#,
+            ))
+            .unwrap();
+        app.clone().oneshot(req).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn rejects_non_loopback_host_header() {
+        let app = test_router();
+        for host in ["attacker.example:9876", "attacker.example", "10.0.0.5:9876"] {
+            assert_eq!(
+                status_with_host(&app, "GET", "/memories", host).await,
+                StatusCode::FORBIDDEN,
+                "GET /memories with Host {host} was served"
+            );
+            assert_eq!(
+                status_with_host(&app, "POST", "/memories", host).await,
+                StatusCode::FORBIDDEN,
+                "POST /memories with Host {host} was served"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn accepts_loopback_host_header() {
+        let app = test_router();
+        for host in [
+            "localhost:9876",
+            "LOCALHOST",
+            "127.0.0.1:9876",
+            "127.0.0.1",
+            "[::1]:9876",
+        ] {
+            assert_eq!(
+                status_with_host(&app, "GET", "/memories", host).await,
+                StatusCode::OK,
+                "loopback Host {host} was rejected"
+            );
+        }
+    }
 }
