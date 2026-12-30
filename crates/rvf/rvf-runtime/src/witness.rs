@@ -472,8 +472,19 @@ impl<'a> ParsedWitness<'a> {
         let mut test_log = None;
         let mut postmortem = None;
 
-        // Determine where signature starts (if signed).
+        // Determine where signature starts (if signed). The declared total
+        // must hold the header and the signature, or locating either would
+        // underflow.
         let sig_len = if header.is_signed() { 32usize } else { 0 };
+        let min_size = WITNESS_HEADER_SIZE + sig_len;
+        if (header.total_bundle_size as usize) < min_size {
+            return Err(WitnessError::InvalidHeader(
+                rvf_types::RvfError::SizeMismatch {
+                    expected: min_size,
+                    got: header.total_bundle_size as usize,
+                },
+            ));
+        }
         let sections_end = header.total_bundle_size as usize - sig_len;
 
         // Parse TLV sections.
@@ -949,5 +960,25 @@ mod tests {
 
         let e2 = WitnessError::TooLarge { size: 99999 };
         assert!(format!("{e2}").contains("99999"));
+    }
+
+    #[test]
+    fn signed_bundle_smaller_than_header_plus_signature_is_rejected() {
+        let key = b"test-signing-key-for-witness-ok!";
+        let (payload, _) = WitnessBuilder::new([0x05; 16], make_policy())
+            .with_outcome(TaskOutcome::Solved)
+            .build_and_sign(key)
+            .unwrap();
+        // A signed header whose declared total cannot hold header + signature
+        // must be rejected, not underflow when locating the signature.
+        for declared in [0u32, 8, 31, 32, 64, 95] {
+            let mut bad = payload.clone();
+            bad[60..64].copy_from_slice(&declared.to_le_bytes());
+            assert!(
+                ParsedWitness::parse(&bad).is_err(),
+                "total_bundle_size {declared} must be rejected"
+            );
+        }
+        assert!(ParsedWitness::parse(&payload).is_ok());
     }
 }
