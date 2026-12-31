@@ -23,6 +23,22 @@ pub struct PatternConfig {
     pub max_trajectories: usize,
     /// Quality threshold for pattern
     pub quality_threshold: f32,
+    /// Maximum patterns to store. `extract_patterns` adds up to `k_clusters`
+    /// new patterns on every call, so without a bound a long-running engine's
+    /// pattern store grows without limit. When an extraction takes the store
+    /// past this bound, the least recently accessed patterns are evicted
+    /// (oldest first among equals).
+    #[cfg_attr(
+        feature = "serde-support",
+        serde(default = "PatternConfig::default_max_patterns")
+    )]
+    pub max_patterns: usize,
+}
+
+impl PatternConfig {
+    fn default_max_patterns() -> usize {
+        1000
+    }
 }
 
 impl Default for PatternConfig {
@@ -39,6 +55,7 @@ impl Default for PatternConfig {
             min_cluster_size: 1, // Was 2; allow single-trajectory clusters to crystallize
             max_trajectories: 10000,
             quality_threshold: 0.05, // Was 0.1; very permissive so early patterns survive
+            max_patterns: Self::default_max_patterns(),
         }
     }
 }
@@ -221,7 +238,33 @@ impl ReasoningBank {
             }
         }
 
+        self.enforce_max_patterns();
+
         patterns
+    }
+
+    /// Evict the least recently accessed patterns (lowest ID first among
+    /// equals, so the oldest go first) until at most `max_patterns` remain.
+    fn enforce_max_patterns(&mut self) {
+        let excess = self.patterns.len().saturating_sub(self.config.max_patterns);
+        if excess == 0 {
+            return;
+        }
+
+        let mut by_age: Vec<(u64, u64)> = self
+            .patterns
+            .values()
+            .map(|p| (p.last_accessed, p.id))
+            .collect();
+        by_age.sort_unstable();
+
+        for &(_, id) in &by_age[..excess] {
+            self.patterns.remove(&id);
+        }
+
+        // Update index
+        self.pattern_index
+            .retain(|(_, id)| self.patterns.contains_key(id));
     }
 
     /// K-means++ initialization
@@ -428,6 +471,12 @@ impl ReasoningBank {
         self.patterns.insert(id, pattern);
     }
 
+    /// Set the maximum number of patterns to store (see
+    /// [`PatternConfig::max_patterns`]). Takes effect at the next extraction.
+    pub fn set_max_patterns(&mut self, n: usize) {
+        self.config.max_patterns = n;
+    }
+
     /// Set the minimum cluster size required for a cluster to become a pattern.
     ///
     /// Lower values allow patterns to crystallize from fewer trajectories.
@@ -562,6 +611,73 @@ mod tests {
         let query = vec![0.9, 0.1, 0.0, 0.0];
         let similar = bank.find_similar(&query, 1);
         assert!(!similar.is_empty());
+    }
+
+    #[test]
+    fn test_repeated_extraction_is_bounded() {
+        let config = PatternConfig {
+            embedding_dim: 4,
+            k_clusters: 2,
+            min_cluster_size: 1,
+            quality_threshold: 0.0,
+            max_patterns: 10,
+            ..Default::default()
+        };
+        let mut bank = ReasoningBank::new(config);
+        for i in 0..10 {
+            let emb = if i < 5 {
+                vec![1.0, 0.0, 0.0, 0.0]
+            } else {
+                vec![0.0, 1.0, 0.0, 0.0]
+            };
+            bank.add_trajectory(&make_trajectory(i, emb, 0.8));
+        }
+
+        // Below the bound, every extraction adds its patterns as before.
+        for cycle in 1..=5 {
+            bank.extract_patterns();
+            assert_eq!(bank.pattern_count(), 2 * cycle);
+        }
+
+        for _ in 0..100 {
+            let new = bank.extract_patterns();
+            assert_eq!(new.len(), 2);
+            assert_eq!(bank.pattern_count(), 10);
+            assert_eq!(bank.pattern_index.len(), 10);
+            // The patterns just extracted are kept; the oldest are evicted.
+            for p in &new {
+                assert!(bank.get_pattern(p.id).is_some());
+            }
+        }
+        let min_id = bank.patterns.keys().min().copied().unwrap();
+        assert_eq!(min_id, bank.next_pattern_id - 10);
+        assert!(bank
+            .pattern_index
+            .iter()
+            .all(|(_, id)| bank.patterns.contains_key(id)));
+    }
+
+    #[test]
+    fn test_eviction_keeps_recently_accessed() {
+        let config = PatternConfig {
+            embedding_dim: 4,
+            k_clusters: 1,
+            quality_threshold: 0.0,
+            max_patterns: 3,
+            ..Default::default()
+        };
+        let mut bank = ReasoningBank::new(config);
+        bank.add_trajectory(&make_trajectory(0, vec![1.0, 0.0, 0.0, 0.0], 0.8));
+
+        let first = bank.extract_patterns()[0].id;
+        bank.extract_patterns();
+        bank.extract_patterns();
+        // Mark the first pattern as used more recently than the others.
+        bank.get_pattern_mut(first).unwrap().last_accessed += 10;
+
+        bank.extract_patterns();
+        assert_eq!(bank.pattern_count(), 3);
+        assert!(bank.get_pattern(first).is_some());
     }
 
     #[test]
