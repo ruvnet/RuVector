@@ -211,6 +211,7 @@ members = [
     "examples/robotics",
     "crates/neural-trader-core",
     "crates/neural-trader-coherence",
+    "crates/ruvector-cusum",
     "crates/neural-trader-replay",
     "crates/neural-trader-wasm",
     # Kalshi integration (ADR-153)

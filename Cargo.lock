@@ -9297,6 +9297,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruvector-cusum"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "ruvector-dag"
 version = "2.3.0"
 dependencies = [
