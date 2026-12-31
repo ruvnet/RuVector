@@ -97,8 +97,8 @@ pub use agenticdb::{
 pub use embeddings::ApiEmbedding;
 pub use embeddings::{
     BoxedEmbeddingProvider, EmbeddingDistanceMetric, EmbeddingProvider, EmbeddingRole,
-    EmbeddingRolePolicy, EmbeddingSpaceIdentity, HashEmbedding, OutputDtype, PoolingStrategy,
-    PoolingStrategyName, PrefixPolicy,
+    EmbeddingRolePolicy, EmbeddingSpaceIdentity, HashEmbedding, NgramHashConfig,
+    NgramHashEmbedding, OutputDtype, PoolingStrategy, PoolingStrategyName, PrefixPolicy,
 };
 
 #[cfg(feature = "real-embeddings")]

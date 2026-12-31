@@ -5,6 +5,8 @@
 //! ## Available Providers
 //!
 //! - **HashEmbedding**: Fast hash-based placeholder (default, not semantic)
+//! - **NgramHashEmbedding**: Deterministic word and character n-gram feature hashing,
+//!   dependency-free; lexical, not semantic (near-duplicate log, error and alert lines)
 //! - **OnnxEmbedding**: Real semantic embeddings using ONNX Runtime (feature: `onnx-embeddings`) ✅ RECOMMENDED
 //! - **LatticeEmbedding**: Real semantic embeddings using lattice-embed, pure-Rust native inference (feature: `lattice-embeddings`)
 //! - **CandleEmbedding**: Real embeddings using candle-transformers (feature: `real-embeddings`)
@@ -775,6 +777,223 @@ impl EmbeddingProvider for HashEmbedding {
 
     fn name(&self) -> &str {
         "HashEmbedding (placeholder)"
+    }
+}
+
+/// Configuration for [`NgramHashEmbedding`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NgramHashConfig {
+    /// Output dimension (number of hash buckets). Must be positive.
+    pub dimensions: usize,
+    /// Smallest character n-gram, taken within each word padded as `<word>`.
+    pub char_ngram_min: usize,
+    /// Largest character n-gram. `char_ngram_max == 0` disables character
+    /// n-grams.
+    pub char_ngram_max: usize,
+    /// Add adjacent word pairs as features (word order).
+    pub word_bigrams: bool,
+    /// Replace every word that contains a digit (counters, ports, durations,
+    /// IP octets, hex ids, versions) by one placeholder, collapsing a run of
+    /// them into one, so lines that differ only in such fields embed
+    /// identically. The placeholder gets no character n-grams.
+    pub mask_numeric: bool,
+}
+
+impl Default for NgramHashConfig {
+    fn default() -> Self {
+        Self {
+            dimensions: 256,
+            char_ngram_min: 3,
+            char_ngram_max: 4,
+            word_bigrams: true,
+            mask_numeric: true,
+        }
+    }
+}
+
+/// Deterministic, dependency-free lexical embedding by feature hashing.
+///
+/// Text is lower-cased and split into words at every character that is not
+/// alphanumeric. The features are word unigrams, optional word bigrams and
+/// character n-grams of each word (padded `<word>`, as in fastText), each
+/// hashed with 64-bit FNV-1a into one of `dimensions` buckets with a hashed
+/// sign (Weinberger et al., 2009), and the vector is L2-normalised.
+/// Words containing digits are masked by default (see
+/// [`NgramHashConfig::mask_numeric`]). Each word's character n-grams share a
+/// fixed total weight, so long words do not dominate the vector.
+///
+/// This is **lexical, not semantic**: "dog" and "cat" are still unrelated.
+/// It is meant for near-duplicate detection of machine-generated text, such
+/// as log, error and alert lines that come from a small set of templates
+/// with variable fields, where it groups lines by template without a model,
+/// a download or a network call. Unlike [`HashEmbedding`], whose bytes are
+/// summed by position so that one inserted character shifts every later
+/// byte, a feature here does not depend on where it occurs in the text.
+///
+/// Output depends only on the configuration and the input text: no random
+/// seed, no `std` hasher, identical on every platform. The configuration is
+/// part of the model id, so differently configured instances have different
+/// [`EmbeddingSpaceIdentity`] values. Empty text (or text with no
+/// alphanumeric characters) embeds as the zero vector.
+#[derive(Debug, Clone)]
+pub struct NgramHashEmbedding {
+    config: NgramHashConfig,
+    identity: EmbeddingSpaceIdentity,
+}
+
+/// Fixed feature weights: whole words carry the most template identity, word
+/// order a little less, and each word's character n-grams (scaled by one over
+/// the square root of their count, so the word's n-grams have unit norm before
+/// collisions) add robustness to inflections, typos and identifiers.
+const NGRAM_WORD_WEIGHT: f32 = 1.0;
+const NGRAM_BIGRAM_WEIGHT: f32 = 0.7;
+const NGRAM_CHAR_WEIGHT: f32 = 1.0;
+const NGRAM_NUMERIC_TOKEN: &str = "#";
+
+impl NgramHashEmbedding {
+    /// Create an embedder with the default configuration and the given
+    /// dimension.
+    ///
+    /// # Panics
+    /// If `dimensions` is zero.
+    pub fn new(dimensions: usize) -> Self {
+        Self::with_config(NgramHashConfig {
+            dimensions,
+            ..NgramHashConfig::default()
+        })
+        .expect("NgramHashEmbedding dimensions must be positive")
+    }
+
+    /// Create an embedder with an explicit configuration.
+    pub fn with_config(config: NgramHashConfig) -> Result<Self> {
+        if config.dimensions == 0 {
+            return Err(RuvectorError::InvalidParameter(
+                "NgramHashEmbedding dimensions must be positive".into(),
+            ));
+        }
+        if config.char_ngram_max != 0
+            && (config.char_ngram_min == 0 || config.char_ngram_min > config.char_ngram_max)
+        {
+            return Err(RuvectorError::InvalidParameter(format!(
+                "NgramHashEmbedding char n-gram range {}..={} is invalid",
+                config.char_ngram_min, config.char_ngram_max
+            )));
+        }
+        let model_id = format!(
+            "ngram-hash-v1/c{}-{}/b{}/m{}",
+            config.char_ngram_min,
+            config.char_ngram_max,
+            u8::from(config.word_bigrams),
+            u8::from(config.mask_numeric)
+        );
+        let identity = default_space_identity("ruvector-ngram-hash", &model_id, config.dimensions);
+        Ok(Self { config, identity })
+    }
+
+    /// The configuration in use.
+    pub fn config(&self) -> &NgramHashConfig {
+        &self.config
+    }
+
+    fn fnv1a(kind: u8, parts: &[&str]) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut feed = |b: u8| {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        };
+        feed(kind);
+        for (i, part) in parts.iter().enumerate() {
+            if i > 0 {
+                feed(0x1f);
+            }
+            part.bytes().for_each(&mut feed);
+        }
+        h
+    }
+
+    fn add(&self, v: &mut [f32], kind: u8, parts: &[&str], weight: f32) {
+        let h = Self::fnv1a(kind, parts);
+        let i = ((h & 0x7fff_ffff_ffff_ffff) % v.len() as u64) as usize;
+        v[i] += if h >> 63 == 0 { weight } else { -weight };
+    }
+
+    fn is_numeric(word: &str) -> bool {
+        word.bytes().any(|b| b.is_ascii_digit())
+    }
+}
+
+impl EmbeddingProvider for NgramHashEmbedding {
+    fn embed_for(&self, _role: EmbeddingRole, text: &str) -> Result<Vec<f32>> {
+        let cfg = &self.config;
+        let lower = text.to_lowercase();
+        let mut words: Vec<&str> = Vec::new();
+        for w in lower.split(|c: char| !c.is_alphanumeric()) {
+            if w.is_empty() {
+                continue;
+            }
+            if cfg.mask_numeric && Self::is_numeric(w) {
+                // One placeholder per run, so an address, version or
+                // timestamp counts once however many parts it has.
+                if words.last() != Some(&NGRAM_NUMERIC_TOKEN) {
+                    words.push(NGRAM_NUMERIC_TOKEN);
+                }
+            } else {
+                words.push(w);
+            }
+        }
+
+        let mut v = vec![0.0f32; cfg.dimensions];
+        let mut padded = String::new();
+        let mut bounds: Vec<usize> = Vec::new();
+        for w in &words {
+            self.add(&mut v, b'w', &[w], NGRAM_WORD_WEIGHT);
+            if cfg.char_ngram_max == 0 || *w == NGRAM_NUMERIC_TOKEN {
+                continue;
+            }
+            padded.clear();
+            padded.push('<');
+            padded.push_str(w);
+            padded.push('>');
+            bounds.clear();
+            bounds.extend(padded.char_indices().map(|(i, _)| i));
+            bounds.push(padded.len());
+            let chars = bounds.len() - 1;
+            let hi = cfg.char_ngram_max.min(chars);
+            let grams: usize = (cfg.char_ngram_min..=hi).map(|n| chars + 1 - n).sum();
+            if grams == 0 {
+                continue;
+            }
+            let w_gram = NGRAM_CHAR_WEIGHT / (grams as f32).sqrt();
+            for n in cfg.char_ngram_min..=hi {
+                for s in 0..=chars - n {
+                    let gram = &padded[bounds[s]..bounds[s + n]];
+                    self.add(&mut v, b'c', &[gram], w_gram);
+                }
+            }
+        }
+        if cfg.word_bigrams {
+            for p in words.windows(2) {
+                self.add(&mut v, b'b', &[p[0], p[1]], NGRAM_BIGRAM_WEIGHT);
+            }
+        }
+
+        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if norm > 0.0 {
+            v.iter_mut().for_each(|x| *x /= norm);
+        }
+        Ok(v)
+    }
+
+    fn embedding_space(&self) -> &EmbeddingSpaceIdentity {
+        &self.identity
+    }
+
+    fn dimensions(&self) -> usize {
+        self.config.dimensions
+    }
+
+    fn name(&self) -> &str {
+        "NgramHashEmbedding (lexical)"
     }
 }
 
@@ -2188,6 +2407,9 @@ pub type BoxedEmbeddingProvider = Arc<dyn EmbeddingProvider>;
 mod tests {
     use super::*;
 
+    const NGRAM_PINNED_NONZERO: usize = 40;
+    const NGRAM_PINNED_CHECKSUM: f32 = 82.119_514;
+
     #[test]
     fn query_template_change_creates_a_new_space_and_read_only_access() {
         let stored = default_space_identity("fixture", "same-model", 384);
@@ -2272,6 +2494,107 @@ mod tests {
         assert_ne!(
             emb1, emb2,
             "Different text should produce different embeddings"
+        );
+    }
+
+    fn cosine(a: &[f32], b: &[f32]) -> f32 {
+        a.iter().zip(b).map(|(x, y)| x * y).sum()
+    }
+
+    #[test]
+    fn ngram_hash_is_deterministic_normalised_and_symmetric() {
+        let p = NgramHashEmbedding::new(128);
+        let a = p.embed_passage("upstream timeout after 3000 ms").unwrap();
+        assert_eq!(a.len(), 128);
+        assert_eq!(a, p.embed_query("upstream timeout after 3000 ms").unwrap());
+        assert_eq!(
+            a,
+            NgramHashEmbedding::new(128)
+                .embed_passage("upstream timeout after 3000 ms")
+                .unwrap()
+        );
+        let norm: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() < 1e-5);
+        // Pinned: FNV-1a and the feature set are fixed, so the output is the
+        // same on every platform and release. Changing it changes the space.
+        let nonzero: Vec<usize> = (0..a.len()).filter(|&i| a[i] != 0.0).collect();
+        let checksum: f32 = a.iter().enumerate().map(|(i, x)| i as f32 * x).sum();
+        assert_eq!(nonzero.len(), NGRAM_PINNED_NONZERO, "{nonzero:?}");
+        assert!(
+            (checksum - NGRAM_PINNED_CHECKSUM).abs() < 1e-3,
+            "{checksum}"
+        );
+        assert!(p.embed_passage("").unwrap().iter().all(|&x| x == 0.0));
+        assert!(p.embed_passage(" -- ").unwrap().iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
+    fn ngram_hash_groups_lines_by_template() {
+        let p = NgramHashEmbedding::new(256);
+        let e = |t: &str| p.embed_passage(t).unwrap();
+        // Only number-like fields differ: identical after masking.
+        assert_eq!(
+            e("connection refused to 10.0.3.17:8080"),
+            e("connection refused to 10.0.4.22:9090")
+        );
+        let a = e("upstream timeout after 3000 ms calling payment-a-7f9c2");
+        let b = e("upstream timeout after 120 ms calling fraud-c-1d2e8");
+        let c = e("request failed with status 503");
+        assert!(cosine(&a, &b) > 0.7, "{}", cosine(&a, &b));
+        assert!(cosine(&a, &c) < 0.2, "{}", cosine(&a, &c));
+
+        // The placeholder's vectors are all non-negative byte sums, so every
+        // pair of lines is similar and the template shows less: the margin
+        // between same-template and different-template similarity is narrower.
+        let h = HashEmbedding::new(256);
+        let he = |t: &str| h.embed_passage(t).unwrap();
+        let ha = he("upstream timeout after 3000 ms calling payment-a-7f9c2");
+        let hb = he("upstream timeout after 120 ms calling fraud-c-1d2e8");
+        let hc = he("request failed with status 503");
+        let margin = cosine(&a, &b) - cosine(&a, &c);
+        let hash_margin = cosine(&ha, &hb) - cosine(&ha, &hc);
+        assert!(
+            margin > 0.5 && margin > 2.0 * hash_margin,
+            "{margin} {hash_margin}"
+        );
+    }
+
+    #[test]
+    fn ngram_hash_config_is_validated_and_part_of_the_identity() {
+        assert!(NgramHashEmbedding::with_config(NgramHashConfig {
+            dimensions: 0,
+            ..NgramHashConfig::default()
+        })
+        .is_err());
+        assert!(NgramHashEmbedding::with_config(NgramHashConfig {
+            char_ngram_min: 5,
+            char_ngram_max: 3,
+            ..NgramHashConfig::default()
+        })
+        .is_err());
+        let words_only = NgramHashEmbedding::with_config(NgramHashConfig {
+            char_ngram_min: 0,
+            char_ngram_max: 0,
+            ..NgramHashConfig::default()
+        })
+        .unwrap();
+        let default = NgramHashEmbedding::new(256);
+        assert_ne!(
+            words_only.embedding_space().embedding_space_id().unwrap(),
+            default.embedding_space().embedding_space_id().unwrap()
+        );
+        assert_ne!(
+            NgramHashEmbedding::new(128)
+                .embedding_space()
+                .embedding_space_id()
+                .unwrap(),
+            default.embedding_space().embedding_space_id().unwrap()
+        );
+        default.embedding_space().validate().unwrap();
+        assert_eq!(default.dimensions(), 256);
+        assert_ne!(
+            default.embed_passage("status 503").unwrap(),
+            words_only.embed_passage("status 503").unwrap()
         );
     }
 
