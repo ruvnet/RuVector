@@ -73,6 +73,7 @@ impl WitnessSummary {
             evidential: EvidentialWitness {
                 e_value: 1.0,
                 verdict: "unknown".to_string(),
+                action_e_value: 1.0,
             },
         }
     }
@@ -119,6 +120,23 @@ pub struct EvidentialWitness {
     pub e_value: f64,
     /// Verdict (accept/continue/reject)
     pub verdict: String,
+    /// Per-action e-value supplied by the caller through
+    /// [`TileZero::decide_with_evidence`](crate::TileZero::decide_with_evidence).
+    /// `e_value` is the gate's aggregated evidence multiplied by this.
+    ///
+    /// Left out of the serialized summary (and so of its hash) when 1, the
+    /// neutral value, so receipts written before this field existed and
+    /// decisions made without per-action evidence keep their hashes.
+    #[serde(default = "neutral_e", skip_serializing_if = "is_neutral_e")]
+    pub action_e_value: f64,
+}
+
+fn neutral_e() -> f64 {
+    1.0
+}
+
+fn is_neutral_e(e: &f64) -> bool {
+    *e == 1.0
 }
 
 /// Hash-chained receipt log

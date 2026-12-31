@@ -82,6 +82,11 @@ impl McpGateTools {
                                 },
                                 "urgency": { "type": "string" }
                             }
+                        },
+                        "evidence": {
+                            "type": "number",
+                            "minimum": 0,
+                            "description": "Optional e-value for this action being safe, from the caller's own checks; multiplies the gate's evidence for this decision (1 is neutral)"
                         }
                     },
                     "required": ["action_id", "action_type"]
@@ -166,7 +171,10 @@ impl McpGateTools {
     ) -> Result<PermitActionResponse, McpError> {
         let ctx = request.to_action_context();
         let tilezero = self.tilezero.read().await;
-        let token = tilezero.decide(&ctx).await;
+        let token = match request.evidence {
+            Some(e) => tilezero.decide_with_evidence(&ctx, e).await,
+            None => tilezero.decide(&ctx).await,
+        };
 
         // Get the receipt for witness info
         let receipt = tilezero
@@ -379,6 +387,7 @@ mod tests {
                 prior_actions: vec![],
                 urgency: "normal".to_string(),
             },
+            evidence: None,
         };
 
         let response = tools.permit_action(request).await.unwrap();
@@ -407,6 +416,7 @@ mod tests {
             action_type: "config_change".to_string(),
             target: Default::default(),
             context: Default::default(),
+            evidence: None,
         };
         let _ = tools.permit_action(request).await.unwrap();
 
@@ -431,6 +441,7 @@ mod tests {
             action_type: "config_change".to_string(),
             target: Default::default(),
             context: Default::default(),
+            evidence: None,
         };
         let _ = tools.permit_action(request).await.unwrap();
 
@@ -444,6 +455,51 @@ mod tests {
             .unwrap();
 
         assert!(replay_response.match_confirmed);
+    }
+
+    #[tokio::test]
+    async fn test_permit_action_weighs_per_action_evidence() {
+        let tilezero = Arc::new(RwLock::new(TileZero::new(GateThresholds::default())));
+        let tools = McpGateTools::new(tilezero);
+        let request = |id: &str, evidence: Option<f64>| PermitActionRequest {
+            action_id: id.to_string(),
+            action_type: "scale_out".to_string(),
+            target: Default::default(),
+            context: Default::default(),
+            evidence,
+        };
+
+        // A fresh gate permits; the same gate defers and denies actions
+        // whose own evidence is weak or strongly against them.
+        let permit = tools.permit_action(request("a-0", None)).await.unwrap();
+        assert!(matches!(permit, PermitActionResponse::Permit(_)));
+        let defer = tools
+            .permit_action(request("a-1", Some(0.5)))
+            .await
+            .unwrap();
+        match defer {
+            PermitActionResponse::Defer(d) => {
+                assert_eq!(d.reason, "insufficient_evidence");
+                assert_eq!(d.witness.evidential.e_value, 50.0);
+            }
+            other => panic!("expected defer, got {other:?}"),
+        }
+        let deny = tools
+            .permit_action(request("a-2", Some(1e-5)))
+            .await
+            .unwrap();
+        assert!(matches!(deny, PermitActionResponse::Deny(_)));
+
+        // The evidence is in the receipt, so replay agrees.
+        let replay = tools
+            .replay_decision(ReplayDecisionRequest {
+                sequence: 1,
+                verify_chain: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(replay.original_decision, "defer");
+        assert_eq!(replay.state_snapshot["evidential"]["action_e_value"], 0.5);
     }
 
     #[test]

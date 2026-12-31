@@ -100,6 +100,7 @@ impl ReducedGraph {
             evidential: EvidentialWitness {
                 e_value: self.aggregated_e_value,
                 verdict: verdict.to_string(),
+                action_e_value: 1.0,
             },
         }
     }

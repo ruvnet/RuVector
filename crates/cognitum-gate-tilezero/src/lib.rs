@@ -171,7 +171,40 @@ impl TileZero {
     }
 
     /// Make a gate decision for an action
+    ///
+    /// The decision depends only on the reports collected so far, not on the
+    /// action. Use [`TileZero::decide_with_evidence`] to weigh evidence
+    /// about this particular action.
     pub async fn decide(&self, action_ctx: &ActionContext) -> PermitToken {
+        self.decide_with_evidence(action_ctx, 1.0).await
+    }
+
+    /// Make a gate decision for an action, given evidence about that action
+    ///
+    /// `action_e_value` is an e-value for this action being safe to take:
+    /// for example a likelihood ratio from a check the caller ran on the
+    /// action itself. It multiplies the gate's aggregated evidence for this
+    /// decision only, as independent e-values combine by product; the
+    /// collected reports are not changed. 1 is neutral (the same decision as
+    /// [`TileZero::decide`]), values below 1 move the decision towards defer
+    /// and deny, values above 1 towards permit. The structural and shift
+    /// filters apply as before, so evidence cannot override them.
+    ///
+    /// A value that is negative, NaN or infinite fails closed: it is treated
+    /// as 0, which denies.
+    ///
+    /// The per-action value and the combined e-value are recorded in the
+    /// receipt's evidential witness and covered by its hash.
+    pub async fn decide_with_evidence(
+        &self,
+        action_ctx: &ActionContext,
+        action_e_value: f64,
+    ) -> PermitToken {
+        let action_e_value = if action_e_value.is_finite() && action_e_value >= 0.0 {
+            action_e_value
+        } else {
+            0.0
+        };
         let seq = self.sequence.fetch_add(1, Ordering::SeqCst);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -189,7 +222,7 @@ impl TileZero {
         let shift_ok = shift_pressure < self.thresholds.max_shift;
 
         // 3. Evidence filter
-        let e_aggregate = graph.aggregate_evidence();
+        let e_aggregate = graph.aggregate_evidence() * action_e_value;
         let evidence_decision = self.evidence_decision(e_aggregate);
 
         // Combined decision
@@ -202,7 +235,18 @@ impl TileZero {
         };
 
         // Compute witness hash
-        let witness_summary = graph.witness_summary();
+        let mut witness_summary = graph.witness_summary();
+        if action_e_value != 1.0 {
+            let evidential = &mut witness_summary.evidential;
+            evidential.action_e_value = action_e_value;
+            evidential.e_value = e_aggregate;
+            evidential.verdict = match evidence_decision {
+                EvidenceDecision::Accept => "accept",
+                EvidenceDecision::Continue => "continue",
+                EvidenceDecision::Reject => "reject",
+            }
+            .to_string();
+        }
         let witness_hash = witness_summary.hash();
 
         drop(graph);
