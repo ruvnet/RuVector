@@ -36,6 +36,7 @@ fn create_test_summary() -> WitnessSummary {
         predictive: PredictiveWitness {
             set_size: 8,
             coverage: 0.9,
+            shift_pressure: 0.0,
         },
         evidential: EvidentialWitness {
             e_value: 150.0,
@@ -377,6 +378,7 @@ mod predictive_witness {
         let witness = PredictiveWitness {
             set_size: 12,
             coverage: 0.95,
+            shift_pressure: 0.0,
         };
 
         assert_eq!(witness.set_size, 12);
@@ -388,6 +390,7 @@ mod predictive_witness {
         let witness = PredictiveWitness {
             set_size: 5,
             coverage: 0.9,
+            shift_pressure: 0.0,
         };
 
         let json = serde_json::to_string(&witness).unwrap();

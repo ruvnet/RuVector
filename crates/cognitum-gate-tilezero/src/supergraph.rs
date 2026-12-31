@@ -96,6 +96,7 @@ impl ReducedGraph {
             predictive: PredictiveWitness {
                 set_size: 1, // Simplified
                 coverage: 0.95,
+                shift_pressure: self.shift_pressure,
             },
             evidential: EvidentialWitness {
                 e_value: self.aggregated_e_value,

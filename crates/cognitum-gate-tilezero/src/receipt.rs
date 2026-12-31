@@ -69,6 +69,7 @@ impl WitnessSummary {
             predictive: PredictiveWitness {
                 set_size: 0,
                 coverage: 0.0,
+                shift_pressure: 0.0,
             },
             evidential: EvidentialWitness {
                 e_value: 1.0,
@@ -110,6 +111,17 @@ pub struct PredictiveWitness {
     pub set_size: usize,
     /// Coverage target
     pub coverage: f64,
+    /// Aggregated distribution-shift pressure that the shift filter compared
+    /// with `max_shift`, recorded so that replay can recompute the decision.
+    ///
+    /// Left out of the serialized summary (and so of its hash) when zero, so
+    /// receipts written before this field existed keep their hashes.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub shift_pressure: f64,
+}
+
+fn is_zero(x: &f64) -> bool {
+    *x == 0.0
 }
 
 /// Evidential witness from e-process
