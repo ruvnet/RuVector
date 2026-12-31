@@ -82,6 +82,18 @@ impl McpGateTools {
                                 },
                                 "urgency": { "type": "string" }
                             }
+                        },
+                        "reasons": {
+                            "type": "array",
+                            "description": "Optional reasons for the expected decision (e.g. hazard checks that fired). Recorded in the receipt; they do not change the decision.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "code": { "type": "string", "description": "Namespaced reason code, e.g. stpa.unsafe_action" },
+                                    "detail": { "type": "string" }
+                                },
+                                "required": ["code"]
+                            }
                         }
                     },
                     "required": ["action_id", "action_type"]
@@ -166,7 +178,9 @@ impl McpGateTools {
     ) -> Result<PermitActionResponse, McpError> {
         let ctx = request.to_action_context();
         let tilezero = self.tilezero.read().await;
-        let token = tilezero.decide(&ctx).await;
+        let token = tilezero
+            .decide_with_reasons(&ctx, request.reasons.clone())
+            .await;
 
         // Get the receipt for witness info
         let receipt = tilezero
@@ -182,6 +196,7 @@ impl McpGateTools {
                 valid_until_ns: token.timestamp + token.ttl_ns,
                 witness,
                 receipt_sequence: token.sequence,
+                reasons: receipt.reasons.clone(),
             })),
             GateDecision::Defer => {
                 let reason = self.determine_defer_reason(&receipt);
@@ -196,6 +211,7 @@ impl McpGateTools {
                     },
                     witness,
                     receipt_sequence: token.sequence,
+                    reasons: receipt.reasons.clone(),
                 }))
             }
             GateDecision::Deny => {
@@ -205,6 +221,7 @@ impl McpGateTools {
                     detail: reason.1,
                     witness,
                     receipt_sequence: token.sequence,
+                    reasons: receipt.reasons.clone(),
                 }))
             }
         }
@@ -228,6 +245,7 @@ impl McpGateTools {
             witness_summary: receipt.witness_summary.to_json(),
             previous_hash: hex::encode(receipt.previous_hash),
             receipt_hash: hex::encode(receipt.hash()),
+            reasons: receipt.reasons.clone(),
         })
     }
 
@@ -379,6 +397,7 @@ mod tests {
                 prior_actions: vec![],
                 urgency: "normal".to_string(),
             },
+            reasons: vec![],
         };
 
         let response = tools.permit_action(request).await.unwrap();
@@ -407,6 +426,7 @@ mod tests {
             action_type: "config_change".to_string(),
             target: Default::default(),
             context: Default::default(),
+            reasons: vec![],
         };
         let _ = tools.permit_action(request).await.unwrap();
 
@@ -431,6 +451,7 @@ mod tests {
             action_type: "config_change".to_string(),
             target: Default::default(),
             context: Default::default(),
+            reasons: vec![],
         };
         let _ = tools.permit_action(request).await.unwrap();
 
@@ -444,6 +465,86 @@ mod tests {
             .unwrap();
 
         assert!(replay_response.match_confirmed);
+    }
+
+    #[tokio::test]
+    async fn test_reasons_flow_to_response_and_receipt() {
+        use cognitum_gate_tilezero::TileReport;
+
+        let tilezero = Arc::new(RwLock::new(TileZero::new(GateThresholds::default())));
+        // One tile at coherence 0.5: e-value 50, between tau_deny and
+        // tau_permit, so the gate defers.
+        tilezero
+            .read()
+            .await
+            .collect_reports(&[TileReport {
+                tile_id: 1,
+                coherence: 0.5,
+                boundary_moved: false,
+                suspicious_edges: vec![],
+                e_value: 50.0,
+                witness_fragment: None,
+            }])
+            .await;
+        let tools = McpGateTools::new(tilezero);
+
+        let reasons = vec![DecisionReason::new(
+            "stpa.action_too_early",
+            "scale_in 20 s after scale_out; settle time 120 s",
+        )];
+        let call = McpToolCall {
+            name: "permit_action".to_string(),
+            arguments: serde_json::json!({
+                "action_id": "scale_in-7",
+                "action_type": "scale_in",
+                "reasons": reasons,
+            }),
+        };
+        let McpToolResult::Success { content } = tools.call_tool(call).await.unwrap() else {
+            panic!("permit_action failed");
+        };
+        assert_eq!(content["decision"], "defer");
+        // The gate's own reason is unchanged...
+        assert_eq!(content["reason"], "insufficient_evidence");
+        // ...and the caller's reasons are echoed alongside it.
+        assert_eq!(content["reasons"][0]["code"], "stpa.action_too_early");
+
+        let receipt = tools
+            .get_receipt(GetReceiptRequest { sequence: 0 })
+            .await
+            .unwrap();
+        assert_eq!(receipt.reasons, reasons);
+
+        let replay = tools
+            .replay_decision(ReplayDecisionRequest {
+                sequence: 0,
+                verify_chain: true,
+            })
+            .await
+            .unwrap();
+        assert!(replay.match_confirmed);
+    }
+
+    #[tokio::test]
+    async fn test_no_reasons_omits_field() {
+        let tilezero = Arc::new(RwLock::new(TileZero::new(GateThresholds::default())));
+        let tools = McpGateTools::new(tilezero);
+        let call = McpToolCall {
+            name: "permit_action".to_string(),
+            arguments: serde_json::json!({ "action_id": "a", "action_type": "t" }),
+        };
+        let McpToolResult::Success { content } = tools.call_tool(call).await.unwrap() else {
+            panic!("permit_action failed");
+        };
+        assert!(content.get("reasons").is_none());
+        let receipt = tools
+            .get_receipt(GetReceiptRequest { sequence: 0 })
+            .await
+            .unwrap();
+        assert!(serde_json::to_value(&receipt)
+            .unwrap()
+            .get("reasons")
+            .is_none());
     }
 
     #[test]

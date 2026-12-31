@@ -10,6 +10,7 @@ pub mod decision;
 pub mod evidence;
 pub mod merge;
 pub mod permit;
+pub mod reason;
 pub mod receipt;
 pub mod supergraph;
 
@@ -20,6 +21,7 @@ pub use decision::{
 pub use evidence::{AggregatedEvidence, EvidenceFilter};
 pub use merge::{MergeStrategy, MergedReport, ReportMerger, WorkerReport};
 pub use permit::{PermitState, PermitToken, TokenDecodeError, Verifier, VerifyError};
+pub use reason::DecisionReason;
 pub use receipt::{ReceiptLog, TimestampProof, WitnessReceipt, WitnessSummary};
 pub use supergraph::{ReducedGraph, ShiftPressure, StructuralFilter};
 
@@ -172,6 +174,21 @@ impl TileZero {
 
     /// Make a gate decision for an action
     pub async fn decide(&self, action_ctx: &ActionContext) -> PermitToken {
+        self.decide_with_reasons(action_ctx, Vec::new()).await
+    }
+
+    /// Make a gate decision and record the caller's reasons in its receipt
+    ///
+    /// The decision is made exactly as by [`TileZero::decide`]: reasons do
+    /// not change it. They are stored in the [`WitnessReceipt`] for this
+    /// decision and covered by the receipt hash, so the audit trail can say
+    /// why the caller's evidence pointed to a defer or deny (for example,
+    /// which hazard check fired).
+    pub async fn decide_with_reasons(
+        &self,
+        action_ctx: &ActionContext,
+        reasons: Vec<DecisionReason>,
+    ) -> PermitToken {
         let seq = self.sequence.fetch_add(1, Ordering::SeqCst);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -222,7 +239,8 @@ impl TileZero {
         let signed_token = self.permit_state.sign_token(token);
 
         // Emit receipt
-        self.emit_receipt(&signed_token, &witness_summary).await;
+        self.emit_receipt(&signed_token, &witness_summary, reasons)
+            .await;
 
         signed_token
     }
@@ -239,7 +257,12 @@ impl TileZero {
     }
 
     /// Emit a witness receipt
-    async fn emit_receipt(&self, token: &PermitToken, summary: &WitnessSummary) {
+    async fn emit_receipt(
+        &self,
+        token: &PermitToken,
+        summary: &WitnessSummary,
+        reasons: Vec<DecisionReason>,
+    ) {
         let mut log = self.receipt_log.write().await;
         let previous_hash = log.last_hash();
 
@@ -253,6 +276,7 @@ impl TileZero {
                 previous_receipt_hash: previous_hash,
                 merkle_root: [0u8; 32], // Simplified for v0
             },
+            reasons,
         };
 
         log.append(receipt);
@@ -389,5 +413,61 @@ mod tests {
 
         let receipt1 = tilezero.get_receipt(1).await;
         assert!(receipt1.is_some());
+    }
+
+    fn ctx(action_id: &str) -> ActionContext {
+        ActionContext {
+            action_id: action_id.to_string(),
+            action_type: "scale_out".to_string(),
+            target: ActionTarget {
+                device: Some("api.zone-a".to_string()),
+                path: None,
+                extra: HashMap::new(),
+            },
+            context: ActionMetadata {
+                agent_id: "agent-1".to_string(),
+                session_id: None,
+                prior_actions: vec![],
+                urgency: "normal".to_string(),
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn test_reasons_recorded_in_receipt_without_changing_decision() {
+        let tilezero = TileZero::new(GateThresholds::default());
+        let plain = tilezero.decide(&ctx("a-0")).await;
+        let reasons = vec![
+            DecisionReason::new("stpa.unsafe_action", "amount 12 above blast radius 4"),
+            DecisionReason::code("stpa.action_too_early"),
+        ];
+        let annotated = tilezero
+            .decide_with_reasons(&ctx("a-1"), reasons.clone())
+            .await;
+
+        // Same graph state, same decision: reasons are annotations only.
+        assert_eq!(plain.decision, annotated.decision);
+
+        let r0 = tilezero.get_receipt(0).await.unwrap();
+        let r1 = tilezero.get_receipt(1).await.unwrap();
+        assert!(r0.reasons.is_empty());
+        assert_eq!(r1.reasons, reasons);
+        assert!(tilezero.verify_receipt_chain().await.is_ok());
+
+        // Reasons are covered by the receipt hash.
+        let mut tampered = r1.clone();
+        tampered.reasons[0].code = "stpa.none".to_string();
+        assert_ne!(tampered.hash(), r1.hash());
+        let mut dropped = r1.clone();
+        dropped.reasons.clear();
+        assert_ne!(dropped.hash(), r1.hash());
+
+        // Exported JSON carries them; receipts without reasons omit the field.
+        let json = tilezero.export_receipts_json().await.unwrap();
+        assert!(json.contains("stpa.unsafe_action"));
+        let r0_json = serde_json::to_value(&r0).unwrap();
+        assert!(r0_json.get("reasons").is_none());
+        let back: WitnessReceipt = serde_json::from_value(r0_json).unwrap();
+        assert_eq!(back.hash(), r0.hash());
     }
 }

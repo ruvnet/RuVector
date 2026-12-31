@@ -59,6 +59,7 @@ fn create_test_receipt(sequence: u64, previous_hash: [u8; 32]) -> WitnessReceipt
             previous_receipt_hash: previous_hash,
             merkle_root: [0u8; 32],
         },
+        reasons: vec![],
     }
 }
 
