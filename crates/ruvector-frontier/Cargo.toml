@@ -1,0 +1,28 @@
+[package]
+name = "ruvector-frontier"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Frontier width planning for undirected binary dependency graphs"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["rlib","cdylib"]
+
+[features]
+default = []
+wasm = ["dep:wasm-bindgen"]
+node = ["dep:napi","dep:napi-derive"]
+
+[target.'cfg(target_os="linux")'.dependencies]
+napi = { version="2.16", default-features=false, features=["napi6"], optional=true }
+napi-derive = {version="2.16",optional=true}
+
+[target.'cfg(target_arch="wasm32")'.dependencies]
+wasm-bindgen = {version="=0.2.105", optional=true}
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
