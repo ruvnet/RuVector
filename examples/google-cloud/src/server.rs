@@ -65,6 +65,39 @@ fn default_k() -> usize {
     10
 }
 
+/// Upper bounds for request-controlled benchmark sizes. The service is
+/// reachable over the network, so every size that drives an allocation or a
+/// loop must be capped before any work starts.
+const MAX_DIMS: usize = 4096;
+const MAX_NUM_VECTORS: usize = 1_000_000;
+const MAX_NUM_QUERIES: usize = 10_000;
+const MAX_K: usize = 1000;
+/// Cap on `num_vectors * dims` (f32 elements generated per request).
+const MAX_TOTAL_ELEMENTS: usize = 1 << 26;
+
+/// Reject benchmark sizes that are zero, too large, or whose product would
+/// exhaust memory.
+fn validate_request(request: &BenchmarkRequest) -> std::result::Result<(), String> {
+    let check = |name: &str, value: usize, max: usize| {
+        if value == 0 || value > max {
+            Err(format!("{} must be between 1 and {}", name, max))
+        } else {
+            Ok(())
+        }
+    };
+    check("dims", request.dims, MAX_DIMS)?;
+    check("num_vectors", request.num_vectors, MAX_NUM_VECTORS)?;
+    check("num_queries", request.num_queries, MAX_NUM_QUERIES)?;
+    check("k", request.k, MAX_K)?;
+    match request.dims.checked_mul(request.num_vectors) {
+        Some(total) if total <= MAX_TOTAL_ELEMENTS => Ok(()),
+        _ => Err(format!(
+            "dims * num_vectors must not exceed {}",
+            MAX_TOTAL_ELEMENTS
+        )),
+    }
+}
+
 /// Benchmark response
 #[derive(Serialize)]
 struct BenchmarkResponse {
@@ -182,9 +215,22 @@ async fn benchmark_handler(
     State(state): State<AppState>,
     Json(request): Json<BenchmarkRequest>,
 ) -> impl IntoResponse {
-    // Check if benchmark is already running
+    if let Err(message) = validate_request(&request) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(BenchmarkResponse {
+                status: "error",
+                message: "Invalid benchmark parameters".to_string(),
+                result: None,
+                error: Some(message),
+            }),
+        );
+    }
+
+    // Check and set the running flag under one lock so concurrent requests
+    // cannot both start a benchmark.
     {
-        let running = state.running.lock().await;
+        let mut running = state.running.lock().await;
         if *running {
             return (
                 StatusCode::CONFLICT,
@@ -196,11 +242,6 @@ async fn benchmark_handler(
                 }),
             );
         }
-    }
-
-    // Set running flag
-    {
-        let mut running = state.running.lock().await;
         *running = true;
     }
 
@@ -502,4 +543,50 @@ async fn run_hnsw_benchmark(
     );
 
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(dims: usize, num_vectors: usize, num_queries: usize, k: usize) -> BenchmarkRequest {
+        BenchmarkRequest {
+            dims,
+            num_vectors,
+            num_queries,
+            k,
+            benchmark_type: String::new(),
+        }
+    }
+
+    #[test]
+    fn default_sizes_are_accepted() {
+        assert!(validate_request(&request(128, 10_000, 1000, 10)).is_ok());
+    }
+
+    #[test]
+    fn oversized_or_zero_sizes_are_rejected() {
+        assert!(validate_request(&request(1_000_000, 1_000_000, 10, 10)).is_err());
+        assert!(validate_request(&request(MAX_DIMS, MAX_NUM_VECTORS, 10, 10)).is_err());
+        assert!(validate_request(&request(128, usize::MAX, 10, 10)).is_err());
+        assert!(validate_request(&request(128, 10_000, 0, 10)).is_err());
+        assert!(validate_request(&request(0, 10_000, 10, 10)).is_err());
+        assert!(validate_request(&request(128, 10_000, 10, usize::MAX)).is_err());
+    }
+
+    #[tokio::test]
+    async fn oversized_request_is_rejected_without_marking_running() {
+        let state = AppState {
+            results: Arc::new(Mutex::new(Vec::new())),
+            running: Arc::new(Mutex::new(false)),
+        };
+        let response = benchmark_handler(
+            State(state.clone()),
+            Json(request(100_000, 100_000_000, 1000, 10)),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(!*state.running.lock().await);
+    }
 }
