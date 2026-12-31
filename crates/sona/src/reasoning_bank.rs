@@ -3,11 +3,13 @@
 //! Implements trajectory clustering using K-means++ for pattern discovery.
 
 use crate::types::{LearnedPattern, PatternType, QueryTrajectory};
+#[cfg(feature = "serde-support")]
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// ReasoningBank configuration
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub struct PatternConfig {
     /// Number of clusters for K-means++
     pub k_clusters: usize,

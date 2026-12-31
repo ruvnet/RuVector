@@ -193,6 +193,7 @@ impl LoopCoordinator {
     }
 
     /// Serialize full state to JSON for persistence (fixes #274)
+    #[cfg(feature = "serde-support")]
     pub fn serialize_state(&self) -> String {
         let rb = self.reasoning_bank.read();
         let patterns = rb.get_all_patterns();
@@ -209,6 +210,7 @@ impl LoopCoordinator {
 
     /// Restore state from JSON (fixes #274)
     /// Call after construction to restore learned patterns from a previous session.
+    #[cfg(feature = "serde-support")]
     pub fn load_state(&self, json: &str) -> Result<usize, String> {
         let state: serde_json::Value =
             serde_json::from_str(json).map_err(|e| format!("Invalid state JSON: {}", e))?;

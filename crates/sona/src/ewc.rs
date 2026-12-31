@@ -6,11 +6,13 @@
 //! - Automatic task boundary detection
 //! - Adaptive lambda scheduling
 
+#[cfg(feature = "serde-support")]
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 /// EWC++ configuration
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub struct EwcConfig {
     /// Number of parameters
     pub param_count: usize,
@@ -49,7 +51,8 @@ impl Default for EwcConfig {
 }
 
 /// Task-specific Fisher information
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub struct TaskFisher {
     /// Task ID
     pub task_id: usize,
@@ -62,7 +65,8 @@ pub struct TaskFisher {
 }
 
 /// EWC++ implementation
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub struct EwcPlusPlus {
     /// Configuration
     config: EwcConfig,

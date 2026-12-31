@@ -3,11 +3,13 @@
 //! Defines the fundamental data structures for the Self-Optimizing Neural Architecture.
 
 use crate::time_compat::Instant;
+#[cfg(feature = "serde-support")]
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Learning signal generated from inference trajectory
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub struct LearningSignal {
     /// Query embedding vector
     pub query_embedding: Vec<f32>,
@@ -16,14 +18,15 @@ pub struct LearningSignal {
     /// Quality score [0.0, 1.0]
     pub quality_score: f32,
     /// Signal generation timestamp (serialized as nanos)
-    #[serde(skip)]
+    #[cfg_attr(feature = "serde-support", serde(skip))]
     pub timestamp: Option<Instant>,
     /// Additional metadata
     pub metadata: SignalMetadata,
 }
 
 /// Metadata for learning signals
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub struct SignalMetadata {
     /// Source trajectory ID
     pub trajectory_id: u64,
@@ -137,7 +140,8 @@ impl LearningSignal {
 }
 
 /// Query trajectory recording
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub struct QueryTrajectory {
     /// Unique trajectory identifier
     pub id: u64,
@@ -196,7 +200,8 @@ impl QueryTrajectory {
 }
 
 /// Single step in a trajectory
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub struct TrajectoryStep {
     /// Layer/module activations (subset for efficiency)
     pub activations: Vec<f32>,
@@ -235,7 +240,8 @@ impl TrajectoryStep {
 }
 
 /// Learned pattern from trajectory clustering
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub struct LearnedPattern {
     /// Pattern identifier
     pub id: u64,
@@ -258,7 +264,8 @@ pub struct LearnedPattern {
 }
 
 /// Pattern classification
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub enum PatternType {
     #[default]
     General,
@@ -367,7 +374,8 @@ impl LearnedPattern {
 }
 
 /// SONA configuration
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde-support", derive(Serialize, Deserialize))]
 pub struct SonaConfig {
     /// Hidden dimension
     pub hidden_dim: usize,
