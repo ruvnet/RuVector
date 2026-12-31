@@ -41,20 +41,26 @@
     "./routing": {
       "types": "./routing/client.d.ts",
       "default": "./routing/client.mjs"
+    },
+    "./ordering": {
+      "types": "./ordering/index.d.ts",
+      "default": "./ordering/index.mjs"
     }
   },
   "files": [
     "node",
     "web",
     "scripts/check-package.cjs",
-    "routing"
+    "routing",
+    "ordering"
   ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "test": "node --test test/*.test.cjs",
-    "prepack": "node scripts/check-package.cjs"
+    "prepack": "node scripts/check-package.cjs",
+    "bench:ordering": "node bench/ordering.mjs"
   },
   "repository": {
     "directory": "npm/packages/mincut-wasm",

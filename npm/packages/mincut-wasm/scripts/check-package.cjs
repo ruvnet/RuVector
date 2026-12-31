@@ -6,3 +6,5 @@ for (const target of ['node', 'web']) {
   }
 }
 accessSync(join(__dirname, '../node/package.json'));
+for (const file of ['index.d.ts', 'index.mjs'])
+  accessSync(join(__dirname, '../ordering', file));
