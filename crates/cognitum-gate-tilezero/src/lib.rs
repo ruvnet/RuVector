@@ -26,7 +26,22 @@ pub use supergraph::{ReducedGraph, ShiftPressure, StructuralFilter};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use tokio::sync::RwLock;
+
+/// Source of decision timestamps, in nanoseconds since the Unix epoch
+///
+/// [`TileZero::new`] uses the system clock. Tests, simulations and replay can
+/// inject their own with [`TileZero::with_clock`] so that permit tokens and
+/// receipts do not depend on wall-clock time.
+pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+fn system_clock_ns() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64
+}
 
 /// Action identifier
 pub type ActionId = String;
@@ -143,18 +158,46 @@ pub struct TileZero {
     thresholds: GateThresholds,
     /// Sequence counter
     sequence: AtomicU64,
+    /// Timestamp source for tokens and receipts
+    clock: Clock,
 }
 
 impl TileZero {
     /// Create a new TileZero arbiter
+    ///
+    /// Tokens are signed with a fresh random key and stamped with the system
+    /// clock, so two arbiters never produce the same receipts.
     pub fn new(thresholds: GateThresholds) -> Self {
+        Self::with_permit_state(thresholds, PermitState::new())
+    }
+
+    /// Create a TileZero arbiter that signs with the given permit state
+    ///
+    /// With [`PermitState::with_key`] and a fixed key, together with
+    /// [`TileZero::with_clock`], the same sequence of reports and decisions
+    /// yields byte-identical tokens, signatures and receipt hashes, so a
+    /// recorded run can be re-executed and its receipt chain compared.
+    /// A fixed key is for tests, simulation and replay: a production gate
+    /// should keep its signing key secret.
+    pub fn with_permit_state(thresholds: GateThresholds, permit_state: PermitState) -> Self {
         Self {
             supergraph: RwLock::new(ReducedGraph::new()),
-            permit_state: PermitState::new(),
+            permit_state,
             receipt_log: RwLock::new(ReceiptLog::new()),
             thresholds,
             sequence: AtomicU64::new(0),
+            clock: Arc::new(system_clock_ns),
         }
+    }
+
+    /// Replace the timestamp source (nanoseconds since the Unix epoch)
+    ///
+    /// The clock stamps each permit token and receipt; token expiry
+    /// (`timestamp + ttl_ns`) follows it. A simulation can pass its own
+    /// simulated time.
+    pub fn with_clock(mut self, clock: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
+        self.clock = Arc::new(clock);
+        self
     }
 
     /// Collect reports from all worker tiles
@@ -173,10 +216,7 @@ impl TileZero {
     /// Make a gate decision for an action
     pub async fn decide(&self, action_ctx: &ActionContext) -> PermitToken {
         let seq = self.sequence.fetch_add(1, Ordering::SeqCst);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos() as u64;
+        let now = (self.clock)();
 
         let graph = self.supergraph.read().await;
 
@@ -389,5 +429,82 @@ mod tests {
 
         let receipt1 = tilezero.get_receipt(1).await;
         assert!(receipt1.is_some());
+    }
+
+    fn ctx(action_id: &str) -> ActionContext {
+        ActionContext {
+            action_id: action_id.to_string(),
+            action_type: "scale_out".to_string(),
+            target: ActionTarget {
+                device: Some("api.zone-a".to_string()),
+                path: None,
+                extra: HashMap::new(),
+            },
+            context: ActionMetadata {
+                agent_id: "agent-1".to_string(),
+                session_id: None,
+                prior_actions: vec![],
+                urgency: "normal".to_string(),
+            },
+        }
+    }
+
+    /// Run the same reports and decisions through a gate; return each
+    /// token's signature and each receipt's hash.
+    async fn run(tilezero: &TileZero) -> Vec<(Vec<u8>, [u8; 32])> {
+        let mut out = Vec::new();
+        for (i, coherence) in [1.0f32, 0.5, 0.0, 1.0].into_iter().enumerate() {
+            tilezero
+                .collect_reports(&[TileReport {
+                    tile_id: 1,
+                    coherence,
+                    boundary_moved: false,
+                    suspicious_edges: vec![],
+                    e_value: coherence * 100.0,
+                    witness_fragment: None,
+                }])
+                .await;
+            let token = tilezero.decide(&ctx(&format!("a-{i}"))).await;
+            let receipt = tilezero.get_receipt(token.sequence).await.unwrap();
+            out.push((token.signature.to_vec(), receipt.hash()));
+        }
+        out
+    }
+
+    fn deterministic_gate() -> TileZero {
+        use std::sync::atomic::AtomicU64;
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let t = Arc::new(AtomicU64::new(1_000_000_000));
+        TileZero::with_permit_state(GateThresholds::default(), PermitState::with_key(key))
+            .with_clock(move || t.fetch_add(1_000_000, Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn test_fixed_key_and_clock_give_identical_receipts() {
+        let a = deterministic_gate();
+        let b = deterministic_gate();
+        let (ra, rb) = (run(&a).await, run(&b).await);
+        assert_eq!(ra, rb);
+        assert!(a.verify_receipt_chain().await.is_ok());
+
+        // Timestamps come from the injected clock.
+        let r0 = a.get_receipt(0).await.unwrap();
+        let r1 = a.get_receipt(1).await.unwrap();
+        assert_eq!(r0.token.timestamp, 1_000_000_000);
+        assert_eq!(r1.token.timestamp, 1_001_000_000);
+        assert_eq!(r1.timestamp_proof.timestamp, 1_001_000_000);
+
+        // Tokens still verify against the gate's key.
+        let verifier = a.verifier();
+        assert!(verifier.verify(&r0.token).is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_default_gate_is_not_reproducible() {
+        // Unchanged behaviour: a fresh random key per arbiter.
+        let a = TileZero::new(GateThresholds::default());
+        let b = TileZero::new(GateThresholds::default());
+        let (ra, rb) = (run(&a).await, run(&b).await);
+        assert_ne!(ra[0].0, rb[0].0, "signatures differ across arbiters");
     }
 }
