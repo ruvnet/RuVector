@@ -285,3 +285,40 @@ fn butterfly_backend_matches_direct_sim() {
     let acq = backend.acquire(&ph, &ring);
     assert!(acq.valid_count > 0);
 }
+
+#[test]
+fn pgm_rejects_overflowing_dimensions() {
+    // w * h wraps to 0 in usize; the parser must reject, not index out of bounds.
+    let pgm = b"P5\n4294967296 4294967296\n255\n\0\0\0\0";
+    assert!(Grid::from_pgm(pgm, 0.24).is_none());
+    // Larger than the cap, even when the declared pixels would be present.
+    let big = format!("P5\n{0} {0}\n255\n", 1usize << 20);
+    assert!(Grid::from_pgm(big.as_bytes(), 0.24).is_none());
+    // Truncated pixel data.
+    assert!(Grid::from_pgm(b"P5\n4 4\n255\n\0\0\0", 0.24).is_none());
+}
+
+#[test]
+fn acoustic_memory_rejects_oversized_header_fields() {
+    // dim = 2^30 with one record: must be refused before any allocation.
+    let mut buf = Vec::new();
+    buf.extend_from_slice(b"SCT1");
+    buf.extend_from_slice(&0x4000_0000u32.to_le_bytes());
+    buf.extend_from_slice(&1u32.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes()); // id
+    buf.extend_from_slice(&0u32.to_le_bytes()); // patient_id
+    buf.extend_from_slice(&[0u8; 16]); // timestamp, dice, mae
+    buf.extend_from_slice(&0u32.to_le_bytes()); // elen
+    assert!(AcousticMemory::from_bytes(&buf).is_none());
+
+    // Embedding length larger than the remaining bytes.
+    let mut buf = Vec::new();
+    buf.extend_from_slice(b"SCT1");
+    buf.extend_from_slice(&4u32.to_le_bytes());
+    buf.extend_from_slice(&1u32.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&[0u8; 16]);
+    buf.extend_from_slice(&u32::MAX.to_le_bytes());
+    assert!(AcousticMemory::from_bytes(&buf).is_none());
+}

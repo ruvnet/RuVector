@@ -56,9 +56,13 @@ pub fn run(args: RebuildRefcountsArgs) -> Result<(), Box<dyn std::error::Error>>
             ]);
 
             let payload_start = i + SEGMENT_HEADER_SIZE;
-            let payload_end = payload_start + payload_len as usize;
+            // Untrusted length: checked so it cannot wrap past the bound check,
+            // and long enough for every CowMapHeader field read below (0x50).
+            let in_bounds = payload_start
+                .checked_add(payload_len as usize)
+                .is_some_and(|end| end <= raw_bytes.len());
 
-            if payload_end <= raw_bytes.len() && payload_len >= 64 {
+            if in_bounds && payload_len >= 0x50 {
                 // Read CowMapHeader fields
                 let cow_magic = u32::from_le_bytes([
                     raw_bytes[payload_start],
@@ -82,11 +86,12 @@ pub fn run(args: RebuildRefcountsArgs) -> Result<(), Box<dyn std::error::Error>>
                 }
             }
 
-            let advance = SEGMENT_HEADER_SIZE + payload_len as usize;
-            if advance > 0 && i.checked_add(advance).is_some() {
-                i += advance;
-            } else {
-                i += 1;
+            match SEGMENT_HEADER_SIZE
+                .checked_add(payload_len as usize)
+                .and_then(|advance| i.checked_add(advance))
+            {
+                Some(next) => i = next,
+                None => i += 1,
             }
         } else {
             i += 1;
