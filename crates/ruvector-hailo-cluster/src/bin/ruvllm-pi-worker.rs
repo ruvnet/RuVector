@@ -55,6 +55,15 @@ const GATE: &str = "ADR-180 iter 3 — N-backend pool + semaphore parallelism";
 #[cfg(not(feature = "ruvllm-engine"))]
 const GATE: &str = "ADR-179 iter 3 — scaffold (no engine; build with --features ruvllm-engine)";
 
+/// Longest accepted request line (bytes, excluding the newline). The
+/// listener is network-facing, so a peer that never sends `\n` must not
+/// be able to grow the read buffer without bound.
+const MAX_REQUEST_LINE_BYTES: usize = 1024 * 1024;
+
+/// Upper bound for a client-supplied `max_tokens` (matches the
+/// documented `RUVLLM_MAX_SEQ` default).
+const MAX_TOKENS_CAP: usize = 2048;
+
 fn parse_bind() -> SocketAddr {
     env::var("RUVLLM_WORKER_BIND")
         .ok()
@@ -245,17 +254,37 @@ async fn handle_conn(
     peer: std::net::SocketAddr,
     #[cfg(feature = "ruvllm-engine")] engine: Option<std::sync::Arc<engine::PiEngine>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
     tracing::debug!(%peer, "conn open");
     let (rx, mut tx) = sock.split();
-    let mut lines = BufReader::new(rx).lines();
+    let mut reader = BufReader::new(rx);
+    let mut buf = Vec::new();
 
-    while let Some(line) = lines.next_line().await? {
-        if line.is_empty() {
+    loop {
+        buf.clear();
+        // Read at most one byte past the limit so an over-long line is
+        // detected without buffering the rest of it.
+        let n = (&mut reader)
+            .take(MAX_REQUEST_LINE_BYTES as u64 + 1)
+            .read_until(b'\n', &mut buf)
+            .await?;
+        if n == 0 {
+            break;
+        }
+        if buf.last() == Some(&b'\n') {
+            buf.pop();
+        } else if buf.len() > MAX_REQUEST_LINE_BYTES {
+            tracing::warn!(%peer, "request line exceeds {} bytes; closing", MAX_REQUEST_LINE_BYTES);
+            break;
+        }
+        if buf.last() == Some(&b'\r') {
+            buf.pop();
+        }
+        if buf.is_empty() {
             continue;
         }
-        let req: serde_json::Value = match serde_json::from_str(&line) {
+        let req: serde_json::Value = match serde_json::from_slice(&buf) {
             Ok(v) => v,
             Err(_) => {
                 let banner = format!("ruvllm-pi-worker v{} — {}\n", VERSION, GATE);
@@ -264,7 +293,11 @@ async fn handle_conn(
             }
         };
         let prompt = req.get("prompt").and_then(|v| v.as_str()).unwrap_or("");
-        let max_tokens = req.get("max_tokens").and_then(|v| v.as_u64()).unwrap_or(64) as usize;
+        let max_tokens = req
+            .get("max_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(64)
+            .min(MAX_TOKENS_CAP as u64) as usize;
 
         #[cfg(feature = "ruvllm-engine")]
         let resp = {
@@ -296,4 +329,90 @@ async fn handle_conn(
     }
     tracing::debug!(%peer, "conn closed");
     Ok(())
+}
+
+#[cfg(all(test, not(feature = "ruvllm-engine")))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::{TcpListener, TcpStream};
+
+    /// Spawn `handle_conn` for a single accepted connection and return
+    /// the client side of it.
+    async fn connect_one() -> TcpStream {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (sock, peer) = listener.accept().await.unwrap();
+            let _ = handle_conn(sock, peer).await;
+        });
+        TcpStream::connect(addr).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn oversized_request_line_closes_connection() {
+        let client = connect_one().await;
+        let (mut rx, mut tx) = client.into_split();
+
+        // Stream far more than MAX_REQUEST_LINE_BYTES with no newline.
+        let writer = tokio::spawn(async move {
+            let chunk = vec![b'a'; 64 * 1024];
+            for _ in 0..(8 * MAX_REQUEST_LINE_BYTES / chunk.len() + 1) {
+                if tx.write_all(&chunk).await.is_err() {
+                    break;
+                }
+            }
+            // Keep the write half open so EOF can only come from the server.
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            drop(tx);
+        });
+
+        let mut buf = Vec::new();
+        let res = tokio::time::timeout(Duration::from_secs(10), rx.read_to_end(&mut buf)).await;
+        writer.abort();
+        assert!(
+            res.is_ok(),
+            "server must drop a connection whose request line exceeds the limit"
+        );
+    }
+
+    #[tokio::test]
+    async fn max_tokens_is_clamped() {
+        let client = connect_one().await;
+        let (rx, mut tx) = client.into_split();
+        tx.write_all(b"{\"prompt\":\"hi\",\"max_tokens\":18446744073709551615}\n")
+            .await
+            .unwrap();
+        let mut lines = BufReader::new(rx).lines();
+        let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let got = v["max_tokens"].as_u64().unwrap();
+        assert!(
+            got as usize <= MAX_TOKENS_CAP,
+            "max_tokens {got} not clamped"
+        );
+    }
+
+    #[tokio::test]
+    async fn normal_request_still_served() {
+        let client = connect_one().await;
+        let (rx, mut tx) = client.into_split();
+        tx.write_all(b"{\"prompt\":\"hi\",\"max_tokens\":8}\n")
+            .await
+            .unwrap();
+        let mut lines = BufReader::new(rx).lines();
+        let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["max_tokens"].as_u64(), Some(8));
+        assert_eq!(v["prompt"].as_str(), Some("hi"));
+    }
 }
