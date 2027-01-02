@@ -337,6 +337,24 @@ jobs:
           SELECT 'Integration tests passed!' AS result;
           EOF
 
+      - name: HNSW bulk build tests (empty, spill, insert-after-build, REINDEX, concurrent inserts)
+        run: |
+          PSQL="docker exec -i ruvector-test psql -U ruvector -d ruvector_test -v ON_ERROR_STOP=1"
+          $PSQL < crates/ruvector-postgres/tests/hnsw_bulk_build_tests.sql
+          # Four sessions insert into the bulk-built hb_conc index at the same time.
+          for s in 0 1 2 3; do
+            $PSQL -c "INSERT INTO hb_conc SELECT i, hnsw_bulk_vec(i, 32) FROM generate_series(2001 + $s * 250, 2250 + $s * 250) i" &
+          done
+          wait
+          $PSQL <<'EOF'
+          DO $$ BEGIN
+            IF (SELECT count(*) FROM hb_conc) <> 3000 THEN RAISE EXCEPTION 'concurrent inserts: row count'; END IF;
+            IF NOT hnsw_bulk_pages_ok('hb_conc_idx', 'hb_conc') THEN RAISE EXCEPTION 'concurrent inserts: page count mismatch'; END IF;
+            IF hnsw_bulk_self_recall('hb_conc', 10) < 0.95 THEN RAISE EXCEPTION 'concurrent inserts: self recall too low'; END IF;
+          END $$;
+          SELECT 'HNSW concurrent inserts after bulk build: OK' AS result;
+          EOF
+
       - name: Collect container logs
         if: always()
         run: docker logs ruvector-test

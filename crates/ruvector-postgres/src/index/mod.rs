@@ -34,6 +34,7 @@ mod scan;
 
 // Access Method implementations (PostgreSQL Index AM)
 mod hnsw_am;
+mod hnsw_build;
 mod ivfflat_am;
 mod ivfflat_storage;
 
