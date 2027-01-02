@@ -99,3 +99,32 @@ fn f03_hostile_file_open_fails_fast_under_every_policy() {
         );
     }
 }
+
+/// The manifest's `total_vectors` is read from the file and was used to
+/// pre-size the vector slab before any VEC segment was read. A tiny file
+/// claiming 2^40 vectors made `open` request terabytes and abort the process
+/// (allocation failure is not a recoverable error). The pre-size must be
+/// bounded by what the file can actually hold.
+#[test]
+fn manifest_total_vectors_does_not_drive_unbounded_preallocation() {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&1u32.to_le_bytes()); // epoch
+    payload.extend_from_slice(&1u16.to_le_bytes()); // dimension
+    payload.extend_from_slice(&(1u64 << 40).to_le_bytes()); // total_vectors (forged)
+    payload.extend_from_slice(&0u32.to_le_bytes()); // seg_count
+    payload.extend_from_slice(&[0, 0, 0, 0]); // profile, metric, reserved
+    payload.extend_from_slice(&0u32.to_le_bytes()); // deleted count
+    let file = rvf_wire::writer::write_segment(
+        rvf_types::SegmentType::Manifest as u8,
+        &payload,
+        rvf_types::SegmentFlags::empty(),
+        1,
+    );
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("forged_count.rvf");
+    std::fs::write(&p, &file).unwrap();
+
+    // Before the fix this aborted the test binary; now it opens an empty store.
+    let s = RvfStore::open_readonly(&p).expect("forged count must not abort open");
+    assert_eq!(s.status().total_vectors, 0);
+}
