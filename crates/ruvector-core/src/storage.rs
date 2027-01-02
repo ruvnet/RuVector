@@ -24,6 +24,22 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "storage")]
 use std::sync::{Arc, Weak};
 
+/// Upper bound on the bytes one stored record may claim while it is decoded.
+///
+/// Records come from a database file on disk, which may be corrupt or crafted.
+/// Without a limit, a length prefix of a few bytes makes the decoder reserve an
+/// arbitrarily large buffer and abort the process on allocation failure.
+#[cfg(feature = "storage")]
+pub const MAX_RECORD_DECODE_BYTES: usize = 64 * 1024 * 1024;
+
+#[cfg(feature = "storage")]
+pub(crate) fn decode_record<T: bincode::Decode<()>>(bytes: &[u8]) -> Result<T> {
+    let config = config::standard().with_limit::<MAX_RECORD_DECODE_BYTES>();
+    let (value, _): (T, usize) = bincode::decode_from_slice(bytes, config)
+        .map_err(|e| RuvectorError::SerializationError(e.to_string()))?;
+    Ok(value)
+}
+
 #[cfg(feature = "storage")]
 const VECTORS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("vectors");
 const METADATA_TABLE: TableDefinition<&str, &str> = TableDefinition::new("metadata");
@@ -303,9 +319,7 @@ impl VectorStorage {
             return Ok(None);
         };
 
-        let (vector, _): (Vec<f32>, usize) =
-            bincode::decode_from_slice(vector_data.value(), config::standard())
-                .map_err(|e| RuvectorError::SerializationError(e.to_string()))?;
+        let vector: Vec<f32> = decode_record(vector_data.value())?;
 
         // Try to get metadata
         let meta_table = read_txn.open_table(METADATA_TABLE)?;
@@ -765,5 +779,30 @@ mod tests {
              handle; last error: {:?}",
             last_error.lock().as_deref()
         );
+    }
+
+    #[test]
+    fn crafted_record_length_prefix_is_rejected_not_allocated() -> Result<()> {
+        let dir = tempdir().unwrap();
+        let storage = VectorStorage::new(dir.path().join("crafted.db"), 3)?;
+
+        // A stored vector whose bincode length prefix claims 2^62 elements
+        // with no data behind it, as a corrupt or crafted .db file would hold.
+        let mut record = vec![0xFDu8];
+        record.extend_from_slice(&(1u64 << 62).to_le_bytes());
+        {
+            let txn = storage.db().begin_write()?;
+            {
+                let mut table = txn.open_table(VECTORS_TABLE)?;
+                table.insert("crafted", record.as_slice())?;
+            }
+            txn.commit()?;
+        }
+
+        assert!(matches!(
+            storage.get("crafted"),
+            Err(RuvectorError::SerializationError(_))
+        ));
+        Ok(())
     }
 }
