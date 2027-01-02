@@ -289,7 +289,9 @@ impl DeltaCompressor {
                 self.decompress_lz4(compressed, header.original_size as usize)?
             }
             #[cfg(feature = "compression")]
-            CompressionCodec::Zstd => self.decompress_zstd(compressed)?,
+            CompressionCodec::Zstd => {
+                self.decompress_zstd(compressed, header.original_size as usize)?
+            }
             CompressionCodec::DeltaOfDelta => {
                 self.decompress_delta_of_delta(compressed, header.original_size as usize)?
             }
@@ -337,8 +339,20 @@ impl DeltaCompressor {
     }
 
     #[cfg(feature = "compression")]
-    fn decompress_lz4(&self, data: &[u8], _original_size: usize) -> Result<Vec<u8>> {
-        lz4_flex::decompress_size_prepended(data)
+    fn decompress_lz4(&self, data: &[u8], original_size: usize) -> Result<Vec<u8>> {
+        // The prepended size is untrusted and lz4_flex reserves it up front.
+        // It must match the header and be reachable from this many input
+        // bytes (an LZ4 block expands at most ~255x).
+        if data.len() < 4 {
+            return Err(DeltaError::DecompressionError("LZ4 data truncated".into()));
+        }
+        let prepended = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
+        if prepended != original_size || prepended > (data.len() - 4).saturating_mul(255) {
+            return Err(DeltaError::DecompressionError(
+                "LZ4 size does not match the header or the input".into(),
+            ));
+        }
+        lz4_flex::decompress(&data[4..], prepended)
             .map_err(|e| DeltaError::DecompressionError(alloc::format!("LZ4 error: {}", e)))
     }
 
@@ -356,9 +370,23 @@ impl DeltaCompressor {
     }
 
     #[cfg(feature = "compression")]
-    fn decompress_zstd(&self, data: &[u8]) -> Result<Vec<u8>> {
-        zstd::decode_all(data)
-            .map_err(|e| DeltaError::DecompressionError(alloc::format!("Zstd error: {}", e)))
+    fn decompress_zstd(&self, data: &[u8], original_size: usize) -> Result<Vec<u8>> {
+        use std::io::Read;
+        // Stop at the size the header declares instead of inflating
+        // whatever the stream produces.
+        let decoder = zstd::stream::read::Decoder::new(data)
+            .map_err(|e| DeltaError::DecompressionError(alloc::format!("Zstd error: {}", e)))?;
+        let mut out = Vec::new();
+        decoder
+            .take(original_size as u64 + 1)
+            .read_to_end(&mut out)
+            .map_err(|e| DeltaError::DecompressionError(alloc::format!("Zstd error: {}", e)))?;
+        if out.len() > original_size {
+            return Err(DeltaError::DecompressionError(
+                "Zstd output larger than the header size".into(),
+            ));
+        }
+        Ok(out)
     }
 
     /// Delta-of-delta encoding for sequential data
@@ -418,7 +446,9 @@ impl DeltaCompressor {
         }
 
         let float_count = original_size / 4;
-        let mut result = Vec::with_capacity(original_size);
+        // `original_size` is from the header: never reserve more than the
+        // payload can produce (one 4-byte value per 4 input bytes).
+        let mut result = Vec::with_capacity(original_size.min(data.len()));
 
         // First value
         result.extend_from_slice(&data[..4]);
@@ -490,7 +520,8 @@ impl DeltaCompressor {
 
     fn decompress_quantized(&self, data: &[u8], original_size: usize) -> Result<Vec<u8>> {
         let float_count = original_size / 4;
-        let mut result = Vec::with_capacity(original_size);
+        // Each 2-byte f16 expands to 4 bytes; bound the header-supplied size.
+        let mut result = Vec::with_capacity(original_size.min(data.len().saturating_mul(2)));
 
         for i in 0..float_count {
             let offset = i * 2;
@@ -673,6 +704,60 @@ mod tests {
 
         let decompressed = compressor.decompress(&compressed).unwrap();
         assert_eq!(delta.dimensions, decompressed.dimensions);
+    }
+
+    #[test]
+    fn test_decompress_capacity_bounded_by_input() {
+        // `original_size` comes from the untrusted header; the reservation
+        // must be bounded by what the payload can actually produce.
+        let compressor = DeltaCompressor::new();
+        let data = [0u8; 8];
+
+        let dod = compressor
+            .decompress_delta_of_delta(&data, u32::MAX as usize)
+            .unwrap();
+        assert!(dod.capacity() <= data.len(), "capacity {}", dod.capacity());
+
+        let q = compressor
+            .decompress_quantized(&data, u32::MAX as usize)
+            .unwrap();
+        assert!(q.capacity() <= data.len() * 2, "capacity {}", q.capacity());
+    }
+
+    #[cfg(feature = "compression")]
+    #[test]
+    fn test_lz4_output_larger_than_header_rejected() {
+        let compressor = DeltaCompressor::new();
+        let compressed = compressor.compress_lz4(&[0u8; 65536]).unwrap();
+        assert!(compressor.decompress_lz4(&compressed, 16).is_err());
+        assert_eq!(
+            compressor.decompress_lz4(&compressed, 65536).unwrap().len(),
+            65536
+        );
+    }
+
+    #[cfg(feature = "compression")]
+    #[test]
+    fn test_lz4_prepended_size_implausible_rejected() {
+        let compressor = DeltaCompressor::new();
+        let mut data = u32::MAX.to_le_bytes().to_vec();
+        data.extend_from_slice(&[0u8; 4]);
+        assert!(compressor.decompress_lz4(&data, u32::MAX as usize).is_err());
+    }
+
+    #[cfg(feature = "compression")]
+    #[test]
+    fn test_zstd_output_larger_than_header_rejected() {
+        let compressor = DeltaCompressor::new();
+        let compressed = compressor.compress_zstd(&[0u8; 65536]).unwrap();
+        assert!(compressor.decompress_zstd(&compressed, 16).is_err());
+        assert_eq!(
+            compressor
+                .decompress_zstd(&compressed, 65536)
+                .unwrap()
+                .len(),
+            65536
+        );
     }
 
     #[test]
