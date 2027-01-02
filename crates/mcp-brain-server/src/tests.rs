@@ -1527,4 +1527,118 @@ mod tests {
         assert!(out.code_snippet.is_none());
         assert_eq!(out.tags, tags);
     }
+
+    // -----------------------------------------------------------------------
+    // Pipeline request bounds: the feed registry and the shared crawl index
+    // are process-wide state reachable with any contributor key.
+    // -----------------------------------------------------------------------
+
+    async fn post_json(
+        router: &axum::Router,
+        path: &str,
+        key: &str,
+        body: serde_json::Value,
+    ) -> axum::http::StatusCode {
+        use tower::ServiceExt;
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("authorization", format!("Bearer {key}"))
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap();
+        router.clone().oneshot(req).await.unwrap().status()
+    }
+
+    #[test]
+    fn crawl_index_format_is_validated() {
+        use crate::pipeline::is_valid_crawl_index;
+        assert!(is_valid_crawl_index("CC-MAIN-2026-13"));
+        for bad in [
+            "",
+            "CC-MAIN-2026-1",
+            "CC-MAIN-2026-13?x=1",
+            "CC-MAIN-2026-13/../x",
+            "../../collinfo.json#",
+            "cc-main-2026-13",
+        ] {
+            assert!(!is_valid_crawl_index(bad), "{bad:?} must be rejected");
+        }
+    }
+
+    #[tokio::test]
+    async fn crawl_discover_rejects_malformed_crawl_index() {
+        let (router, state) = crate::routes::create_router().await;
+        let status = post_json(
+            &router,
+            "/v1/pipeline/crawl/discover",
+            "regression-key-crawl",
+            serde_json::json!({
+                "domain_pattern": "example.com/*",
+                "crawl_index": "CC-MAIN-2026-13-index?url=x&limit=1#",
+            }),
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+
+        // The shared adapter must not have adopted the malformed index.
+        state
+            .crawl_adapter
+            .set_crawl_index("not-a-crawl/../index")
+            .await;
+        let q = crate::pipeline::CdxQuery {
+            url_pattern: "example.com/*".into(),
+            crawl_index: Some("bad/../index".into()),
+            limit: 1,
+            ..Default::default()
+        };
+        let err = state.crawl_adapter.query_cdx(&q).await;
+        assert!(
+            matches!(&err, Err(e) if e.contains("invalid crawl index")),
+            "malformed explicit index must be refused before any request, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn feed_registry_is_bounded() {
+        let (router, state) = crate::routes::create_router().await;
+        let feed = |name: String, url: String| {
+            serde_json::json!({
+                "url": url,
+                "name": name,
+                "category": "pattern",
+                "poll_interval_secs": 3600,
+            })
+        };
+
+        // Oversized fields are refused and nothing is stored.
+        let status = post_json(
+            &router,
+            "/v1/pipeline/feeds",
+            "regression-key-feed-0",
+            feed(
+                "big".into(),
+                format!("https://example.com/{}", "a".repeat(100_000)),
+            ),
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(state.feeds.len(), 0);
+
+        // The registry stops growing at its cap, whatever keys are used.
+        for i in 0..400 {
+            post_json(
+                &router,
+                "/v1/pipeline/feeds",
+                &format!("regression-key-feed-{i}"),
+                feed(format!("feed-{i}"), "https://example.com/rss".into()),
+            )
+            .await;
+        }
+        assert!(
+            state.feeds.len() <= 256,
+            "feed registry grew to {} entries",
+            state.feeds.len()
+        );
+    }
 }

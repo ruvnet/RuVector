@@ -4295,15 +4295,43 @@ async fn pipeline_optimize(
 }
 
 /// POST /v1/pipeline/feeds — add a new RSS/Atom feed configuration
+/// Upper bounds for the in-memory feed registry. Feeds are held in process
+/// memory for the lifetime of the instance, so both the number of entries and
+/// the size of each entry must be bounded.
+const MAX_FEEDS: usize = 256;
+const MAX_FEED_URL_LEN: usize = 2048;
+const MAX_FEED_NAME_LEN: usize = 128;
+const MAX_FEED_TAGS: usize = 16;
+const MAX_FEED_TAG_LEN: usize = 64;
+
 async fn pipeline_add_feed(
     State(state): State<AppState>,
-    _contributor: AuthenticatedContributor,
+    contributor: AuthenticatedContributor,
     Json(feed): Json<FeedConfig>,
 ) -> Result<(StatusCode, Json<FeedConfig>), (StatusCode, String)> {
+    if !state.rate_limiter.check_write(&contributor.pseudonym) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "Write rate limit exceeded".into(),
+        ));
+    }
     if feed.url.is_empty() || feed.name.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
             "Feed url and name are required".into(),
+        ));
+    }
+    if feed.url.len() > MAX_FEED_URL_LEN
+        || feed.name.len() > MAX_FEED_NAME_LEN
+        || feed.tags.len() > MAX_FEED_TAGS
+        || feed.tags.iter().any(|t| t.len() > MAX_FEED_TAG_LEN)
+    {
+        return Err((StatusCode::BAD_REQUEST, "Feed fields too large".into()));
+    }
+    if state.feeds.len() >= MAX_FEEDS && !state.feeds.contains_key(&feed.name) {
+        return Err((
+            StatusCode::INSUFFICIENT_STORAGE,
+            format!("Feed registry is full ({MAX_FEEDS} feeds)"),
         ));
     }
     if feed.poll_interval_secs < 60 {
@@ -4405,6 +4433,12 @@ async fn pipeline_crawl_discover(
     // Use persistent adapter from AppState (ADR-115)
     let cc = &state.crawl_adapter;
     if let Some(ref idx) = req.crawl_index {
+        if !crate::pipeline::is_valid_crawl_index(idx) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "crawl_index must look like CC-MAIN-YYYY-WW".into(),
+            ));
+        }
         cc.set_crawl_index(idx).await;
     }
 

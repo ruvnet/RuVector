@@ -744,6 +744,18 @@ impl CdxCacheEntry {
     }
 }
 
+/// Whether `index` is a Common Crawl index id of the form `CC-MAIN-YYYY-WW`.
+pub fn is_valid_crawl_index(index: &str) -> bool {
+    let Some(rest) = index.strip_prefix("CC-MAIN-") else {
+        return false;
+    };
+    let b = rest.as_bytes();
+    b.len() == 7
+        && b[..4].iter().all(u8::is_ascii_digit)
+        && b[4] == b'-'
+        && b[5..].iter().all(u8::is_ascii_digit)
+}
+
 pub struct CommonCrawlAdapter {
     http: reqwest::Client,
     /// Bloom filter for URL deduplication (tracks ~1M URLs at 0.1% FPR)
@@ -795,9 +807,13 @@ impl CommonCrawlAdapter {
         }
     }
 
-    /// Set the latest crawl index to query.
+    /// Set the latest crawl index to query. Values that are not a Common
+    /// Crawl index id (`CC-MAIN-YYYY-WW`) are ignored: the index is spliced
+    /// into the CDX request URL and shared by every later query.
     pub async fn set_crawl_index(&self, index: &str) {
-        *self.latest_crawl.write().await = index.to_string();
+        if is_valid_crawl_index(index) {
+            *self.latest_crawl.write().await = index.to_string();
+        }
     }
 
     /// Test connectivity to Common Crawl CDX using our configured HTTP client.
@@ -917,6 +933,9 @@ impl CommonCrawlAdapter {
     /// Falls back to Internet Archive's Wayback CDX API which is accessible.
     pub async fn query_cdx(&self, query: &CdxQuery) -> Result<Vec<CdxRecord>, String> {
         let crawl = match &query.crawl_index {
+            Some(c) if !is_valid_crawl_index(c) => {
+                return Err(format!("invalid crawl index: {c:?}"));
+            }
             Some(c) => c.clone(),
             None => self.latest_crawl.read().await.clone(),
         };
