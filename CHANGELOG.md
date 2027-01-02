@@ -1,5 +1,6 @@
 # Changelog
 
+- `ruvector hooks security-scan <files...>` returns findings again (issue #1207). It always printed `{"success":false,"error":"Worker pool not initialized"}` because the worker pool was never started, and its findings array would have been spread into `{"0":…,"1":…}`; output is now `{success, findings, scanned}`, the same shape as the fallback scanner.
 - RvLite CLI persists literal vector IDs such as __proto__ and requires own records for get/delete, preventing silent data loss and phantom inherited IDs; automatic allocation skips occupied caller IDs and refuses exhausted counters.
 
 All notable changes to RuVector will be documented in this file.

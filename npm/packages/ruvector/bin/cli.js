@@ -6217,13 +6217,12 @@ hooksCmd.command('security-scan')
       console.log(JSON.stringify({ success: true, findings, scanned: files.length }));
       return;
     }
-    // Use parallel worker if available
-    try {
-      const pool = new ExtendedWorkerPool();
-      const results = await pool.securityScan(files);
-      console.log(JSON.stringify({ success: true, ...results }));
-    } catch (e) {
-      console.log(JSON.stringify({ success: false, error: e.message }));
+    // Use parallel worker if available (see bin/security-scan.js: this always failed)
+    const r = await require('./security-scan.js').scanFiles(files, ExtendedWorkerPool);
+    if (r.error) {
+      console.log(JSON.stringify({ success: false, error: r.error }));
+    } else {
+      console.log(JSON.stringify({ success: true, ...r }));
     }
   });
 
