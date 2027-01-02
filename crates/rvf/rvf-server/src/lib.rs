@@ -274,4 +274,58 @@ mod tests {
         let app = router(&dir, None);
         assert_eq!(status(&app, "/v1/status", None).await, StatusCode::OK);
     }
+
+    async fn status_with_host(app: &Router, method: &str, path: &str, host: &str) -> StatusCode {
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", host)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"ids":[1]}"#))
+            .unwrap();
+        app.clone().oneshot(req).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn no_token_rejects_non_loopback_host_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = router(&dir, None);
+        for host in ["attacker.example:8080", "attacker.example", "10.0.0.5:8080"] {
+            assert_eq!(
+                status_with_host(&app, "GET", "/v1/status", host).await,
+                StatusCode::FORBIDDEN,
+                "GET with Host {host} was served"
+            );
+            assert_eq!(
+                status_with_host(&app, "POST", "/v1/delete", host).await,
+                StatusCode::FORBIDDEN,
+                "POST /v1/delete with Host {host} was served"
+            );
+        }
+        for host in [
+            "localhost:8080",
+            "LOCALHOST",
+            "127.0.0.1:8080",
+            "127.0.0.1",
+            "[::1]:8080",
+        ] {
+            assert_eq!(
+                status_with_host(&app, "GET", "/v1/status", host).await,
+                StatusCode::OK,
+                "loopback Host {host} was rejected"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn token_mode_does_not_check_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = router(&dir, AuthToken::new("s3cret"));
+        let req = Request::get("/v1/status")
+            .header("host", "rvf.example.com")
+            .header("authorization", "Bearer s3cret")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(app.oneshot(req).await.unwrap().status(), StatusCode::OK);
+    }
 }
